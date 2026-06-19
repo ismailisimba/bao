@@ -125,7 +125,7 @@ function makeMove(gameState, move) {
                 newBoard[currentPit] = 0;
                 moveSequence.push({ action: 'relay', fromPit: currentPit, count: seedsToSow });
                
-            }else if(newBoard[currentPit]>10&&!isCapture(newBoard, currentPit, player)){
+            }else if(newBoard[currentPit]>=10&&!isCapture(newBoard, currentPit, player)){
                  if(currentPit>= P1_INNER_ROW_START && currentPit <= P1_INNER_ROW_END){
                
 
