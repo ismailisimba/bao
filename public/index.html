@@ -2,189 +2,379 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0d0805">
     <title>Bao – The East African Board Game</title>
-    <meta name="description" content="Play Bao la Kiswahili online – multiplayer or vs computer. The ancient East African mancala strategy game.">
+    <meta name="description" content="Play Bao la Kiswahili and Bao Classic offline against AI, Pass & Play, or online ranked multiplayer.">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
     <link rel="stylesheet" href="style.css">
-    <script type="importmap">
-    {
-        "imports": {
-            "three": "https://unpkg.com/three@0.158.0/build/three.module.js",
-            "three/addons/": "https://unpkg.com/three@0.158.0/examples/jsm/"
-        }
-    }
-    </script>
 </head>
 <body>
 
-<!-- ============================== AUTH SCREEN ============================== -->
-<div id="auth-screen">
-    <div class="auth-card">
-        <div class="auth-logo">
-            <h1>BAO</h1>
-            <p>The East African Board Game</p>
+<!-- Screen-reader live region fallback (for browsers without ariaNotify) -->
+<p class="sr-only">Game notifications</p>
+<div id="sr-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<div id="toast-region" class="toast-region" role="region" aria-label="Notifications"></div>
+
+<!-- ============================== HOME HUB SCREEN ============================== -->
+<main id="home-screen" class="screen">
+    <header class="app-bar">
+        <div class="brand-lockup">
+            <img src="icons/icon.svg" alt="" width="36" height="36" class="brand-icon">
+            <div>
+                <span class="brand-title">BAO</span>
+                <span class="brand-sub">East African Strategy</span>
+            </div>
         </div>
-
-        <!-- Invite banner (shown when opening an invite link) -->
-        <div class="invite-banner" id="invite-banner">
-            <p>You were invited to join a game by <strong id="invite-host-name">a friend</strong>. Login or register to join!</p>
-        </div>
-
-        <div class="auth-tabs">
-            <button class="auth-tab active" id="tab-login" onclick="switchTab('login')">Login</button>
-            <button class="auth-tab" id="tab-register" onclick="switchTab('register')">Register</button>
-        </div>
-
-        <!-- Login Form -->
-        <form class="auth-form" id="login-form">
-            <div>
-                <div class="field-label">Username</div>
-                <input type="text" id="login-username" placeholder="your username" autocomplete="username" required>
-            </div>
-            <div>
-                <div class="field-label">PIN</div>
-                <input type="password" id="login-pin" placeholder="4–8 digit PIN" inputmode="numeric" autocomplete="current-password" required>
-            </div>
-            <button type="submit" class="btn btn-primary" id="login-btn">Login</button>
-            <p class="error-msg" id="login-error"></p>
-        </form>
-
-        <!-- Register Form -->
-        <form class="auth-form hidden" id="register-form">
-            <div>
-                <div class="field-label">Username</div>
-                <input type="text" id="reg-username" placeholder="choose a username" autocomplete="username" required>
-            </div>
-            <div>
-                <div class="field-label">PIN (4–8 digits)</div>
-                <input type="password" id="reg-pin" placeholder="e.g. 482910" inputmode="numeric" autocomplete="new-password" required>
-            </div>
-            <div>
-                <div class="field-label">Display Name (optional)</div>
-                <input type="text" id="reg-displayname" placeholder="shown to other players">
-            </div>
-            <button type="submit" class="btn btn-primary" id="register-btn">Create Account</button>
-
-            <div class="divider">or</div>
-
-            <!-- Random account generator -->
-            <div class="generate-box" id="generate-box" style="display:none;">
-                <strong>✨ Suggested Account</strong>
-                <div class="generate-preview">
-                    Username: <span id="gen-username">—</span><br>
-                    PIN: <span id="gen-pin">—</span>
-                </div>
-                <div style="display:flex;gap:8px;">
-                    <button type="button" class="btn btn-ghost" id="gen-use-btn" style="flex:1;">Use This</button>
-                    <button type="button" class="btn btn-secondary" id="gen-refresh-btn">↻</button>
-                </div>
-            </div>
-            <button type="button" class="btn btn-ghost" id="gen-suggest-btn">🎲 Generate Random Account</button>
-
-            <p class="error-msg" id="register-error"></p>
-        </form>
-    </div>
-</div>
-
-<!-- ============================== LOBBY SCREEN ============================== -->
-<div id="lobby-screen">
-    <header class="lobby-header">
-        <h2>BAO</h2>
-        <div class="lobby-header-right">
-            <div class="player-chip">
-                <div class="dot"></div>
-                <span id="player-name">Player</span>
-            </div>
-            <a href="/leaderboard" target="_blank" class="btn btn-ghost" style="font-size:0.82rem; padding:7px 14px;">🏆 Leaderboard</a>
-            <button class="btn btn-danger" id="logout-btn">Logout</button>
+        <div class="app-bar-actions">
+            <span id="network-pill" class="status-pill online" aria-live="polite">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="network-pill-text">Online</span>
+            </span>
+            <button type="button" class="icon-btn" id="home-rules-btn" aria-label="How to play">?</button>
+            <button type="button" class="icon-btn" id="home-settings-btn" aria-label="Settings">⚙</button>
         </div>
     </header>
 
-    <!-- Invite join banner -->
-    <div class="invite-banner" id="lobby-invite-banner" style="margin:12px 20px 0; display:none;">
-        <p>Game invite from <strong id="lobby-invite-host">a friend</strong> is ready.</p>
-        <button class="btn btn-primary" id="lobby-join-invite-btn">Join Their Game →</button>
+    <div class="home-content">
+        <!-- Pending invite callout if opened via ?invite=CODE -->
+        <section class="invite-callout" id="home-invite-callout" hidden>
+            <div class="invite-callout-text">
+                <strong>Private game invite</strong>
+                <p id="home-invite-summary">A friend invited you to play Bao.</p>
+            </div>
+            <div class="invite-callout-actions">
+                <button type="button" class="btn btn-primary" id="home-accept-invite-btn">Join game</button>
+                <button type="button" class="btn btn-ghost" id="home-dismiss-invite-btn">Dismiss</button>
+            </div>
+        </section>
+
+        <!-- Hero + Global Ruleset Selector -->
+        <section class="hero-card">
+            <div class="hero-copy">
+                <h1>Play Bao anywhere</h1>
+                <p>Master East Africa's classic mancala strategy game offline against adaptive AI, pass and play with a friend, or climb the live online leaderboard.</p>
+            </div>
+            <div class="variant-picker" role="group" aria-label="Select Bao ruleset">
+                <button type="button" class="segment-btn active" id="variant-classic-btn" data-variant="classic">
+                    <strong>Bao Classic</strong>
+                    <span>Quick 64-seed play</span>
+                </button>
+                <button type="button" class="segment-btn" id="variant-kiswahili-btn" data-variant="kiswahili">
+                    <strong>Bao la Kiswahili</strong>
+                    <span>Namua, Nyumba &amp; Kichwa</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Primary Mode Cards -->
+        <section class="mode-grid" aria-label="Game modes">
+            <!-- 1. Offline vs AI -->
+            <article class="mode-card featured">
+                <div class="mode-card-head">
+                    <span class="mode-badge offline">Offline ready</span>
+                    <h2>Play vs Computer</h2>
+                    <p>Instant play with zero internet needed. Choose from four AI strengths, undo moves, or ask for hints.</p>
+                </div>
+                <div class="difficulty-row" role="group" aria-label="AI difficulty">
+                    <button type="button" class="chip-btn" data-diff="easy">Beginner</button>
+                    <button type="button" class="chip-btn active" data-diff="medium">Club</button>
+                    <button type="button" class="chip-btn" data-diff="hard">Champion</button>
+                    <button type="button" class="chip-btn" data-diff="master">Master</button>
+                </div>
+                <div class="mode-card-footer">
+                    <button type="button" class="btn btn-primary btn-block" id="start-offline-ai-btn">Start vs Computer</button>
+                    <button type="button" class="btn btn-secondary btn-block" id="resume-offline-ai-btn" hidden>Resume saved game</button>
+                </div>
+                <p class="micro-stat" id="offline-ai-stat">Local record: 0W – 0L</p>
+            </article>
+
+            <!-- 2. Pass & Play -->
+            <article class="mode-card">
+                <div class="mode-card-head">
+                    <span class="mode-badge offline">Offline 2P</span>
+                    <h2>Pass &amp; Play</h2>
+                    <p>Two players sharing one phone or tablet. Optional board auto-flip between turns.</p>
+                </div>
+                <div class="inline-fields">
+                    <label class="field-wrap">
+                        <span class="field-label">Player 1</span>
+                        <input type="text" id="local-p1-name" maxlength="20" value="Player 1" autocomplete="off">
+                    </label>
+                    <label class="field-wrap">
+                        <span class="field-label">Player 2</span>
+                        <input type="text" id="local-p2-name" maxlength="20" value="Player 2" autocomplete="off">
+                    </label>
+                </div>
+                <div class="mode-card-footer">
+                    <button type="button" class="btn btn-secondary btn-block" id="start-passplay-btn">Start Pass &amp; Play</button>
+                    <button type="button" class="btn btn-ghost btn-block" id="resume-passplay-btn" hidden>Resume Pass &amp; Play</button>
+                </div>
+            </article>
+
+            <!-- 3. Online Multiplayer -->
+            <article class="mode-card">
+                <div class="mode-card-head">
+                    <span class="mode-badge online-badge">Live PvP &amp; ELO</span>
+                    <h2>Online Multiplayer</h2>
+                    <p>Quick Match, private room links for WhatsApp, timed matches, rematches, and global ELO rankings.</p>
+                </div>
+                <div class="account-preview" id="home-account-preview">
+                    <span id="home-account-label">Not signed in</span>
+                    <span class="elo-pill" id="home-elo-pill" hidden>1200 ELO</span>
+                </div>
+                <div class="mode-card-footer">
+                    <button type="button" class="btn btn-primary btn-block" id="open-online-btn">Open Online Lobby</button>
+                    <button type="button" class="btn btn-ghost btn-block" id="open-leaderboard-btn">Global Leaderboard</button>
+                </div>
+            </article>
+        </section>
+
+        <footer class="home-footer">
+            <a href="privacy.html" id="privacy-link">Privacy policy</a>
+            <span aria-hidden="true">·</span>
+            <a href="account-deletion.html" id="deletion-link">Account deletion</a>
+            <span aria-hidden="true">·</span>
+            <span id="app-version-label">v2.0</span>
+        </footer>
+    </div>
+</main>
+
+<!-- ============================== ONLINE LOBBY SCREEN ============================== -->
+<section id="lobby-screen" class="screen" hidden>
+    <header class="app-bar">
+        <div class="app-bar-left">
+            <button type="button" class="btn btn-ghost btn-sm" id="lobby-home-btn">← Home</button>
+            <h1 class="bar-title">Online Lobby</h1>
+        </div>
+        <div class="app-bar-actions">
+            <div class="player-chip" id="lobby-player-chip">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="player-name">Player</span>
+                <span class="elo-pill" id="lobby-elo-pill">1200</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="lobby-leaderboard-btn">Leaderboard</button>
+            <button type="button" class="icon-btn" id="lobby-settings-btn" aria-label="Settings">⚙</button>
+        </div>
+    </header>
+
+    <div class="invite-callout lobby-invite" id="lobby-invite-banner" hidden>
+        <div class="invite-callout-text">
+            <strong>Game invite ready</strong>
+            <p id="lobby-invite-text">A friend invited you to join.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="lobby-join-invite-btn">Join match</button>
     </div>
 
     <div class="lobby-body">
-        <!-- LEFT: Create game actions -->
+        <!-- Column 1: Quick Match & Create -->
         <div class="lobby-panel">
-            <h3>Play</h3>
+            <h2>Match setup</h2>
 
-            <div class="action-card">
-                <h4>🤖 Play vs Computer</h4>
-                <p>Start instantly against the AI. No waiting required.</p>
-                <button class="btn btn-primary" id="play-ai-btn" style="width:100%;">Start Game</button>
+            <div class="setup-strip">
+                <label class="field-wrap">
+                    <span class="field-label">Ruleset</span>
+                    <select id="online-variant-select">
+                        <option value="classic">Bao Classic (Quick)</option>
+                        <option value="kiswahili">Bao la Kiswahili</option>
+                    </select>
+                </label>
+                <label class="field-wrap">
+                    <span class="field-label">Turn clock</span>
+                    <select id="online-clock-select">
+                        <option value="rapid60">Rapid (60s / turn)</option>
+                        <option value="blitz30">Blitz (30s / turn)</option>
+                        <option value="untimed">Casual (Untimed)</option>
+                    </select>
+                </label>
             </div>
 
-            <div class="action-card">
-                <h4>🌐 Public Game</h4>
-                <p>Create a game anyone can join from the lobby.</p>
-                <button class="btn btn-secondary" id="create-public-btn" style="width:100%;">Create Public Game</button>
-            </div>
-
-            <div class="action-card">
-                <h4>🔗 Private Game</h4>
-                <p>Get an invite link to share with a specific friend.</p>
-                <button class="btn btn-ghost" id="create-private-btn" style="width:100%;">Create & Get Invite Link</button>
-                <div class="invite-box" id="invite-box">
-                    <label>Share this link with your friend:</label>
-                    <div class="invite-link-row">
-                        <input class="invite-link-input" id="invite-link-input" readonly>
-                        <button class="btn btn-secondary" id="copy-invite-btn" style="padding:9px 14px;white-space:nowrap;">Copy</button>
-                    </div>
+            <div class="action-card featured">
+                <h3>Quick Match</h3>
+                <p>Auto-pair with an online opponent by ruleset, clock, and ELO rating.</p>
+                <button type="button" class="btn btn-primary btn-block" id="quick-match-btn">Find opponent</button>
+                <div class="queue-status" id="queue-status-box" hidden>
+                    <span class="queue-spinner" aria-hidden="true"></span>
+                    <span id="queue-status-text">Searching for opponent…</span>
+                    <button type="button" class="btn btn-danger btn-sm" id="cancel-queue-btn">Cancel</button>
                 </div>
             </div>
-        </div>
 
-        <!-- CENTER: Active & Open games -->
-        <div class="lobby-panel">
-            <div id="active-games-container" style="display: none; margin-bottom: 24px;">
-                <h3>Your Active Games</h3>
-                <ul id="active-games-list">
-                    <!-- Populated via JS -->
-                </ul>
+            <div class="action-card">
+                <h3>Create a table</h3>
+                <p>Open a public table or generate a private room code to share on WhatsApp.</p>
+                <div class="btn-row">
+                    <button type="button" class="btn btn-secondary" id="create-public-btn">Public table</button>
+                    <button type="button" class="btn btn-ghost" id="create-private-btn">Private invite</button>
+                </div>
             </div>
 
-            <h3>Open Games <span id="lobby-refresh-indicator" style="font-size:0.7rem; color:var(--cream-dim); margin-left:6px;"></span></h3>
-            <ul id="open-games-list">
-                <li class="empty-state"><div class="icon">🎮</div>Loading games...</li>
-            </ul>
+            <div class="action-card">
+                <h3>Join by room code</h3>
+                <form id="join-code-form" class="code-form">
+                    <input type="text" id="join-code-input" placeholder="6-letter code" maxlength="8" autocomplete="off" aria-label="Room invite code">
+                    <button type="submit" class="btn btn-secondary">Join</button>
+                </form>
+            </div>
         </div>
 
-        <!-- RIGHT: Recent results -->
+        <!-- Column 2: Active & Open Tables -->
         <div class="lobby-panel">
-            <h3>Recent Results</h3>
-            <ul id="game-results-list">
-                <li class="result-item loading">Loading...</li>
+            <div id="active-games-container" hidden>
+                <h2>Your active matches</h2>
+                <ul id="active-games-list" class="games-list"></ul>
+            </div>
+
+            <div class="panel-heading-row">
+                <h2>Open public tables</h2>
+                <button type="button" class="btn btn-ghost btn-sm" id="refresh-lobby-btn">Refresh</button>
+            </div>
+            <ul id="open-games-list" class="games-list">
+                <li class="empty-state">Loading open tables…</li>
+            </ul>
+        </div>
+
+        <!-- Column 3: Recent Results -->
+        <div class="lobby-panel">
+            <h2>Recent matches</h2>
+            <ul id="game-results-list" class="results-list">
+                <li class="empty-state">Loading recent results…</li>
             </ul>
         </div>
     </div>
-</div>
+</section>
 
-<!-- ============================== TURN TRANSITION OVERLAY ============================== -->
-<div id="turn-transition" class="turn-transition hidden">
-    <div class="turn-transition-inner">
-        <div class="turn-transition-label" id="turn-transition-label">Turn Complete</div>
-        <div class="turn-transition-name" id="turn-transition-name"></div>
-        <div class="turn-transition-sub" id="turn-transition-sub"></div>
-        <div class="turn-transition-pip-row">
-            <div class="turn-pip"></div>
-            <div class="turn-pip"></div>
-            <div class="turn-pip"></div>
+<!-- ============================== GAME SCREEN ============================== -->
+<section id="game-screen" class="screen" hidden>
+    <!-- 3D Canvas + Projected Pit Counts -->
+    <canvas id="game-canvas"></canvas>
+    <div id="pit-count-overlay" class="pit-count-overlay" aria-hidden="true"></div>
+
+    <!-- 2D Tactile Board Host (hidden when 3D active) -->
+    <div id="board-2d-host" class="board-2d-host" hidden></div>
+
+    <!-- Top Edge-to-Edge HUD -->
+    <header class="game-top-bar">
+        <button type="button" class="hud-btn" id="back-to-lobby-btn" aria-label="Leave match">←</button>
+
+        <div class="hud-players" id="players-panel">
+            <div class="hud-player-card" id="player1-card">
+                <div class="hud-player-main">
+                    <span class="presence-dot online" id="player1-presence" aria-hidden="true"></span>
+                    <span class="hud-player-name" id="player1-card-name">Player 1</span>
+                    <span class="hud-clock" id="player1-clock" hidden>1:00</span>
+                </div>
+                <div class="hud-player-meta" id="player1-card-meta">32 seeds</div>
+            </div>
+
+            <div class="hud-mode-pill" id="hud-mode-pill">CLASSIC</div>
+
+            <div class="hud-player-card" id="player2-card">
+                <div class="hud-player-main">
+                    <span class="presence-dot online" id="player2-presence" aria-hidden="true"></span>
+                    <span class="hud-player-name" id="player2-card-name">Player 2</span>
+                    <span class="hud-clock" id="player2-clock" hidden>1:00</span>
+                </div>
+                <div class="hud-player-meta" id="player2-card-meta">32 seeds</div>
+            </div>
+        </div>
+
+        <div class="hud-right-tools">
+            <button type="button" class="hud-btn" id="toggle-render-btn" aria-label="Switch between 3D and 2D board">2D</button>
+            <button type="button" class="hud-btn" id="toggle-sound-btn" aria-label="Toggle sound">🔊</button>
+            <button type="button" class="hud-btn" id="game-rules-btn" aria-label="Rules guide">?</button>
+            <button type="button" class="hud-btn" id="game-settings-btn" aria-label="Settings">⚙</button>
+        </div>
+    </header>
+
+    <!-- Floating Emote Bubble -->
+    <div id="emote-bubble" class="emote-bubble" hidden aria-live="polite"></div>
+
+    <!-- Reconnect Grace Countdown Banner -->
+    <div id="reconnect-banner" class="reconnect-banner" hidden role="status">
+        <span id="reconnect-banner-text">Opponent disconnected. Waiting…</span>
+    </div>
+
+    <!-- Incoming Draw Offer Banner -->
+    <div id="draw-offer-banner" class="draw-offer-banner" hidden role="status">
+        <span id="draw-offer-text">Opponent offered a draw</span>
+        <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-sm" id="accept-draw-btn">Accept</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="decline-draw-btn">Decline</button>
         </div>
     </div>
-</div>
+
+    <!-- Waiting for Opponent Overlay (Private / Public Room Invite) -->
+    <div id="waiting-room-card" class="waiting-room-card" hidden>
+        <div class="waiting-room-inner">
+            <span class="mode-badge online-badge" id="waiting-room-badge">Private room</span>
+            <h2>Waiting for opponent</h2>
+            <p id="waiting-room-subtitle">Share this code or link so your friend can join directly.</p>
+            <div class="room-code-display" id="waiting-room-code-wrap" hidden>
+                <span class="field-label">Room code</span>
+                <strong id="waiting-room-code">------</strong>
+            </div>
+            <div class="waiting-room-actions">
+                <button type="button" class="btn btn-primary" id="share-invite-btn">Share invite</button>
+                <button type="button" class="btn btn-secondary" id="copy-invite-btn">Copy link</button>
+                <button type="button" class="btn btn-danger" id="cancel-waiting-btn">Cancel room</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Edge-to-Edge Action Dock -->
+    <div class="game-bottom-dock">
+        <!-- Contextual Direction / Kichwa Picker (Bao la Kiswahili) -->
+        <div id="direction-picker" class="direction-picker" hidden>
+            <span class="direction-label" id="direction-picker-label">Choose direction</span>
+            <div class="direction-buttons" id="direction-buttons"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="direction-cancel-btn">Cancel</button>
+        </div>
+
+        <!-- Live Turn Status Bar -->
+        <div class="status-strip">
+            <p id="ui-message" aria-live="polite">Ready to play</p>
+        </div>
+
+        <!-- Contextual Controls Row -->
+        <div class="dock-controls">
+            <!-- Offline controls -->
+            <div class="dock-group" id="offline-controls" hidden>
+                <button type="button" class="dock-btn" id="undo-btn">↶ Undo</button>
+                <button type="button" class="dock-btn" id="hint-btn">💡 Hint</button>
+                <button type="button" class="dock-btn" id="flip-view-btn">⟳ Flip view</button>
+                <button type="button" class="dock-btn" id="switch-env-btn">🌍 Scene</button>
+            </div>
+            <!-- Online controls -->
+            <div class="dock-group" id="online-controls" hidden>
+                <button type="button" class="dock-btn" id="emote-toggle-btn">💬 React</button>
+                <button type="button" class="dock-btn" id="offer-draw-btn">🤝 Draw</button>
+                <button type="button" class="dock-btn" id="switch-env-online-btn">🌍 Scene</button>
+                <button type="button" class="dock-btn danger" id="resign-btn">🏳 Resign</button>
+            </div>
+        </div>
+
+        <!-- Quick Swahili Emote Tray -->
+        <div id="emote-tray" class="emote-tray" hidden>
+            <button type="button" class="emote-chip" data-emote="karibu">Karibu! 👋</button>
+            <button type="button" class="emote-chip" data-emote="mzuri">Mchezo mzuri! 🔥</button>
+            <button type="button" class="emote-chip" data-emote="pole">Pole! 😅</button>
+            <button type="button" class="emote-chip" data-emote="hongera">Hongera! 🏆</button>
+            <button type="button" class="emote-chip" data-emote="asante">Asante! 🙏</button>
+            <button type="button" class="emote-chip" data-emote="think">🤔</button>
+            <button type="button" class="emote-chip" data-emote="clap">👏</button>
+            <button type="button" class="emote-chip" data-emote="wow">😮</button>
+        </div>
+    </div>
+</section>
 
 <!-- ============================== LOADING OVERLAY ============================== -->
-<div id="loading-overlay" class="hidden">
+<div id="loading-overlay" class="hidden" aria-hidden="true">
     <div class="loading-content">
         <div class="loading-logo">BAO</div>
-        <div class="loading-subtitle">The East African Board Game</div>
-        <div class="loading-spinner">
-            <div class="spinner-ring"></div>
-            <div class="spinner-ring inner"></div>
-        </div>
+        <div class="loading-subtitle">Preparing board</div>
         <div class="loading-bar-wrap">
             <div class="loading-bar" id="loading-bar"></div>
         </div>
@@ -192,43 +382,238 @@
     </div>
 </div>
 
-<!-- ============================== GAME SCREEN ============================== -->
-<div id="game-screen">
-    <canvas id="game-canvas"></canvas>
-    <button class="back-btn" id="back-to-lobby-btn">← Back to Lobby</button>
-    <button class="env-btn" id="switch-env-btn">🌍 Switch Environment</button>
-    <div id="ui-overlay">
-        <h1 id="game-title">BAO</h1>
-        <p id="ui-message">Waiting for game to start...</p>
+<!-- ============================== NATIVE DIALOGS ============================== -->
+
+<!-- 1. Online Sign-In / Register Dialog -->
+<dialog id="auth-dialog" class="bao-dialog" closedby="any" aria-labelledby="auth-dialog-title">
+    <div class="dialog-header">
+        <h1 id="auth-dialog-title">Sign in for online play</h1>
+        <button type="button" class="icon-btn" data-close-dialog="auth-dialog" aria-label="Close">×</button>
     </div>
-    <div id="game-info-container">
-        <!-- Player cards -->
-        <div id="players-panel">
-            <div class="player-card" id="player1-card">
-                <div class="player-card-badge p1-badge">P1</div>
-                <div class="player-card-info">
-                    <div class="player-card-name" id="player1-card-name">—</div>
-                    <div class="player-card-status" id="player1-card-status"></div>
+    <div class="dialog-body">
+        <button type="button" class="btn btn-primary btn-block" id="guest-signin-btn">Continue as quick guest</button>
+        <div id="google-signin-wrap" class="google-signin-wrap" hidden>
+            <div id="google-signin-button"></div>
+        </div>
+        <div class="divider">or use username &amp; PIN</div>
+
+        <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab active" id="tab-login" role="tab" aria-selected="true">Login</button>
+            <button type="button" class="auth-tab" id="tab-register" role="tab" aria-selected="false">Create account</button>
+        </div>
+
+        <form class="auth-form" id="login-form">
+            <label class="field-wrap">
+                <span class="field-label">Username</span>
+                <input type="text" id="login-username" placeholder="your username" autocomplete="username" required>
+            </label>
+            <label class="field-wrap">
+                <span class="field-label">PIN</span>
+                <input type="password" id="login-pin" placeholder="4–8 digit PIN" inputmode="numeric" autocomplete="current-password" required>
+            </label>
+            <button type="submit" class="btn btn-primary btn-block" id="login-btn">Login</button>
+            <p class="error-msg" id="login-error" role="alert"></p>
+        </form>
+
+        <form class="auth-form hidden" id="register-form">
+            <label class="field-wrap">
+                <span class="field-label">Username</span>
+                <input type="text" id="reg-username" placeholder="choose a username" autocomplete="username" required>
+            </label>
+            <label class="field-wrap">
+                <span class="field-label">PIN (4–8 digits)</span>
+                <input type="password" id="reg-pin" placeholder="e.g. 482910" inputmode="numeric" autocomplete="new-password" required>
+            </label>
+            <label class="field-wrap">
+                <span class="field-label">Display name (optional)</span>
+                <input type="text" id="reg-displayname" placeholder="shown to other players" maxlength="24">
+            </label>
+            <button type="submit" class="btn btn-primary btn-block" id="register-btn">Create account</button>
+
+            <div class="generate-box" id="generate-box" hidden>
+                <strong>Suggested account</strong>
+                <div class="generate-preview">
+                    Username: <span id="gen-username">—</span><br>
+                    PIN: <span id="gen-pin">—</span>
                 </div>
-                <div class="turn-dot" id="player1-turn-dot"></div>
+                <div class="btn-row">
+                    <button type="button" class="btn btn-ghost" id="gen-use-btn">Use this</button>
+                    <button type="button" class="btn btn-secondary" id="gen-refresh-btn" aria-label="Generate another suggestion">↻</button>
+                </div>
             </div>
-            <div class="vs-divider">VS</div>
-            <div class="player-card" id="player2-card">
-                <div class="player-card-badge p2-badge">P2</div>
-                <div class="player-card-info">
-                    <div class="player-card-name" id="player2-card-name">—</div>
-                    <div class="player-card-status" id="player2-card-status"></div>
-                </div>
-                <div class="turn-dot" id="player2-turn-dot"></div>
+            <button type="button" class="btn btn-ghost btn-block" id="gen-suggest-btn">Generate random account</button>
+            <p class="error-msg" id="register-error" role="alert"></p>
+        </form>
+    </div>
+</dialog>
+
+<!-- 2. Settings & Account Dialog -->
+<dialog id="settings-dialog" class="bao-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+    <div class="dialog-header">
+        <h1 id="settings-dialog-title">Settings</h1>
+        <button type="button" class="icon-btn" data-close-dialog="settings-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body settings-list">
+        <label class="setting-row">
+            <span>Board view</span>
+            <select id="setting-render-mode">
+                <option value="3d">3D Carved Board</option>
+                <option value="2d">2D Tactile Board (Battery Saver)</option>
+            </select>
+        </label>
+        <label class="setting-row">
+            <span>3D graphics quality</span>
+            <select id="setting-quality">
+                <option value="auto">Balanced</option>
+                <option value="high">High</option>
+                <option value="low">Low power</option>
+            </select>
+        </label>
+        <label class="setting-row">
+            <span>3D environment</span>
+            <select id="setting-env">
+                <option value="zanzibar">Zanzibar Coast</option>
+                <option value="serengeti">Serengeti Plains</option>
+                <option value="kilwa">Kilwa Ruins (Night)</option>
+            </select>
+        </label>
+        <label class="setting-row">
+            <span>Animation speed</span>
+            <select id="setting-speed">
+                <option value="1">Normal (1×)</option>
+                <option value="1.5">Fast (1.5×)</option>
+                <option value="2">Turbo (2×)</option>
+            </select>
+        </label>
+        <label class="setting-toggle">
+            <input type="checkbox" id="setting-pit-counts" checked>
+            <span>Show pit seed counts</span>
+        </label>
+        <label class="setting-toggle">
+            <input type="checkbox" id="setting-sound" checked>
+            <span>Wooden seed sound effects</span>
+        </label>
+        <label class="setting-toggle">
+            <input type="checkbox" id="setting-haptics" checked>
+            <span>Haptic vibration feedback</span>
+        </label>
+        <label class="setting-toggle">
+            <input type="checkbox" id="setting-autoflip" checked>
+            <span>Auto-flip board in Pass &amp; Play</span>
+        </label>
+
+        <div id="settings-account-section" class="account-box" hidden>
+            <h2>Online account</h2>
+            <p id="settings-account-summary"></p>
+            <div class="btn-row">
+                <button type="button" class="btn btn-secondary" id="logout-btn">Log out</button>
+                <button type="button" class="btn btn-danger" id="delete-account-btn">Delete account</button>
             </div>
         </div>
-        <div id="hover-info">Hover over a pit…</div>
-        <div id="pit-map"></div>
     </div>
-</div>
+</dialog>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<!-- 3. Rules & How to Play Dialog -->
+<dialog id="rules-dialog" class="bao-dialog bao-dialog-wide" closedby="any" aria-labelledby="rules-dialog-title">
+    <div class="dialog-header">
+        <h1 id="rules-dialog-title">How to play Bao</h1>
+        <button type="button" class="icon-btn" data-close-dialog="rules-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body">
+        <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab active" id="rules-tab-kiswahili" role="tab" aria-selected="true">Bao la Kiswahili</button>
+            <button type="button" class="auth-tab" id="rules-tab-classic" role="tab" aria-selected="false">Bao Classic</button>
+        </div>
+
+        <div id="rules-content-kiswahili" class="rules-prose">
+            <p><strong>Authentic Zanzibar / East African Bao</strong> is played on a 4×8 board with 64 seeds (<em>kete</em>). Each player owns the two rows on their side (16 pits total).</p>
+            <ul>
+                <li><strong>Opening setup:</strong> 6 seeds sit in your <strong>Nyumba</strong> (House, marked <code>⌂</code>, 5th pit from your left on the inner row), 2 seeds in each of the two pits to its right, and 22 seeds start in your hand reserve.</li>
+                <li><strong>Phase 1 — Namua:</strong> On your turn, drop 1 seed from hand into an occupied inner-row pit. If the opposing pit across the center has seeds, <strong>capture (mtaji) is mandatory</strong> — you steal all seeds from that pit and sow them from your Left or Right <strong>Kichwa</strong> (end pit, marked <code>◆</code>).</li>
+                <li><strong>Kichwa rules:</strong> Capturing on the outer two pits of either side forces sowing from that side's Kichwa. Capturing on the middle four pits lets you choose Left (↻) or Right (↺).</li>
+                <li><strong>Phase 2 — Mtaji:</strong> Once both hands are empty, lift from any pit with 2+ seeds and choose clockwise (↻) or counter-clockwise (↺). Captures remain mandatory when reachable.</li>
+                <li><strong>How to win:</strong> Empty your opponent's entire inner row, or leave them with no legal move.</li>
+            </ul>
+        </div>
+
+        <div id="rules-content-classic" class="rules-prose hidden">
+            <p><strong>Bao Classic (Quick Mode)</strong> starts immediately with 2 seeds in all 32 pits and flows fast in a single sowing direction.</p>
+            <ul>
+                <li><strong>Play a pit:</strong> Tap any pit on your side with 2+ seeds (inner-row pits with 10+ seeds are locked banks).</li>
+                <li><strong>Relay sowing:</strong> If your last seed lands in an occupied pit (2–9 seeds), pick up all seeds there and keep sowing!</li>
+                <li><strong>Double-row capture:</strong> If your last seed drops into an empty inner-row pit opposite an opponent's inner pit (1–9 seeds), you capture both their inner pit and any unlocked outer pit (1–9 seeds) directly behind it and continue sowing!</li>
+                <li><strong>How to win:</strong> Leave your opponent with no playable pit of 2+ seeds.</li>
+            </ul>
+        </div>
+    </div>
+</dialog>
+
+<!-- 4. Post-Game Summary Dialog -->
+<dialog id="gameover-dialog" class="bao-dialog" closedby="any" aria-labelledby="gameover-title">
+    <div class="dialog-header">
+        <h1 id="gameover-title">Match complete</h1>
+        <button type="button" class="icon-btn" data-close-dialog="gameover-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body gameover-body">
+        <p class="gameover-subtitle" id="gameover-subtitle"></p>
+        <div class="gameover-stats" id="gameover-stats"></div>
+        <div class="elo-delta-banner" id="gameover-elo-banner" hidden></div>
+        <div class="gameover-actions">
+            <button type="button" class="btn btn-primary btn-block" id="gameover-rematch-btn">Play again</button>
+            <button type="button" class="btn btn-secondary btn-block" id="gameover-exit-btn">Back to menu</button>
+        </div>
+    </div>
+</dialog>
+
+<!-- 5. In-App Ranked Leaderboard Dialog -->
+<dialog id="leaderboard-dialog" class="bao-dialog bao-dialog-wide" closedby="any" aria-labelledby="leaderboard-dialog-title">
+    <div class="dialog-header">
+        <h1 id="leaderboard-dialog-title">Global Leaderboard</h1>
+        <button type="button" class="icon-btn" data-close-dialog="leaderboard-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body">
+        <div id="lb-my-rank" class="my-rank-banner" hidden></div>
+        <div class="lb-table-wrap" role="region" aria-label="Leaderboard rankings" tabindex="0">
+            <table class="lb-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Player</th>
+                        <th>ELO</th>
+                        <th>W – L</th>
+                        <th>Win %</th>
+                    </tr>
+                </thead>
+                <tbody id="lb-dialog-body">
+                    <tr><td colspan="5" class="empty-state">Loading rankings…</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="btn-row lb-pager">
+            <button type="button" class="btn btn-ghost btn-sm" id="lb-prev-btn" disabled>← Prev</button>
+            <span id="lb-page-info" class="micro-stat">Page 1</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="lb-next-btn" disabled>Next →</button>
+        </div>
+    </div>
+</dialog>
+
+<!-- 6. Consequence Confirmation Dialog -->
+<dialog id="confirm-dialog" class="bao-dialog" aria-labelledby="confirm-dialog-title">
+    <div class="dialog-header">
+        <h1 id="confirm-dialog-title">Confirm action</h1>
+    </div>
+    <div class="dialog-body">
+        <p id="confirm-dialog-body" class="confirm-body"></p>
+        <form method="dialog" class="confirm-actions">
+            <button type="submit" value="cancel" class="btn btn-secondary" id="confirm-dialog-cancel" autofocus>Cancel</button>
+            <button type="submit" value="confirm" class="btn btn-primary" id="confirm-dialog-ok">Confirm</button>
+        </form>
+    </div>
+</dialog>
+
+<script src="js/config.js"></script>
+<script src="vendor/gsap/gsap.min.js"></script>
+<script src="vendor/socket.io/socket.io.min.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

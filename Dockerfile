@@ -1,24 +1,23 @@
-# 1. Use official Node.js LTS slim image
+# Bao Game Production Container (Google Cloud Run & Hugging Face Spaces compatible)
 FROM node:22-slim
 
-# 2. Set working directory
 WORKDIR /app
 
-# 3. Copy server deps first (cache layer)
-COPY server/package*.json ./
+# 1. Install production server dependencies first (cached Docker layer)
+COPY server/package*.json ./server/
+RUN npm --prefix server ci --omit=dev
 
-# 4. Install production dependencies
-RUN npm install --omit=dev
+# 2. Copy shared game core, offline-ready web client (incl. local vendored libs & compressed 3D assets), and server
+COPY --chown=node:node shared ./shared
+COPY --chown=node:node public ./public
+COPY --chown=node:node server ./server
 
-# 5. Copy all application files and fix ownership
-COPY --chown=node:node . .
+# 3. Default to Cloud Run port 8080 (still respects PORT env var if overridden, e.g. 7860 on HF Spaces)
+ENV NODE_ENV=production
+ENV PORT=8080
+EXPOSE 8080
 
-# 6. HuggingFace Spaces listens on 7860
-ENV PORT=7860
-EXPOSE 7860
-
-# 7. Switch to the built-in 'node' user (UID 1000) — required by HuggingFace
+# 4. Run as non-root built-in node user
 USER node
 
-# 8. Start the server
 CMD ["node", "server/index.js"]

@@ -1,106 +1,96 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-// This array will no longer be populated here, as pits are not separate objects.
-// We keep it for the raycaster in scene.js, which will contain the single board mesh.
+import * as THREE from '../vendor/three/three.module.js';
+import { GLTFLoader } from '../vendor/three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from '../vendor/three/addons/loaders/DRACOLoader.js';
+
 export const interactivePits = [];
-export let interactiveBoardMesh = null; // <-- We'll store the single board mesh here.
+export let interactiveBoardMesh = null;
 
 /**
-
-Loads all necessary 3D assets for the game.
-
-@returns {Promise<{boardModel: THREE.Group, seedMeshTemplate: THREE.Mesh}>} A promise that resolves with the board model and a template mesh for the seeds.
-*/
+ * Loads all 3D assets strictly from local bundled paths (works 100% offline on Web, PWA, and Capacitor Android).
+ */
 export async function loadGameAssets() {
-interactivePits.length = 0;
-interactiveBoardMesh = null;
+    interactivePits.length = 0;
+    interactiveBoardMesh = null;
 
-const loader = new GLTFLoader();
+    const loader = new GLTFLoader();
+    const dracoLoader = new DRACOLoader();
+    // Strictly local WASM Draco decoder (synced via scripts/sync-vendor.js)
+    dracoLoader.setDecoderPath('./vendor/three/addons/libs/draco/');
+    loader.setDRACOLoader(dracoLoader);
 
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://unpkg.com/three@0.158.0/examples/jsm/libs/draco/');
-loader.setDRACOLoader(dracoLoader);
+    const textureLoader = new THREE.TextureLoader();
 
-const textureLoader = new THREE.TextureLoader();
-const GCS_ASSET_URL = './assets/';
+    // Prefer compressed 63 KB WebP wood texture with 136 KB JPG fallback
+    let woodAlbedo = null;
+    try {
+        woodAlbedo = await textureLoader.loadAsync('./assets/wood_albedo.webp');
+    } catch {
+        try {
+            woodAlbedo = await textureLoader.loadAsync('./assets/wood_albedo.jpg');
+        } catch {
+            woodAlbedo = null;
+        }
+    }
+    if (woodAlbedo) {
+        woodAlbedo.colorSpace = THREE.SRGBColorSpace;
+        woodAlbedo.anisotropy = 4;
+    }
 
-const [
-woodAlbedo,
-woodRoughness,
-woodNormal
-] = await Promise.all([
-textureLoader.loadAsync(GCS_ASSET_URL + 'wood_albedo.jpg'),
-//textureLoader.loadAsync(GCS_ASSET_URL + 'wood_roughness.jpg'),
-//textureLoader.loadAsync(GCS_ASSET_URL + 'wood_normal.jpg')
-]);
+    const mainBoardMaterial = new THREE.MeshStandardMaterial({
+        map: woodAlbedo,
+        color: woodAlbedo ? 0xffffff : 0x7a4b25,
+        roughness: 0.68,
+        metalness: 0.06,
+    });
 
-woodAlbedo.colorSpace = THREE.SRGBColorSpace;
+    try {
+        const [boardGltf, seedGltf] = await Promise.all([
+            loader.loadAsync('./assets/bao_board.glb'),
+            loader.loadAsync('./assets/seed.glb'),
+        ]);
 
-const mainBoardMaterial = new THREE.MeshStandardMaterial({
-map: woodAlbedo,
-//roughnessMap: woodRoughness,
-//normalMap: woodNormal,
-//metalness: 0.4,
-});
+        const boardModel = boardGltf.scene;
+        boardModel.scale.set(320, 220, 320);
 
-// NOTE: The opponent pit material can no longer be applied this way, as the board is one mesh.
-// The visual distinction would need to be part of the texture itself.
-// We will now apply the single main material to the whole board.
+        boardModel.traverse((object) => {
+            if (object.isMesh && object.name === 'BaoBoard_WoodBoard_0') {
+                object.material = mainBoardMaterial;
+                object.receiveShadow = true;
+                object.castShadow = true;
+                interactiveBoardMesh = object;
+                interactivePits.push(object);
+            }
+        });
 
-const assetPromises = [
-loader.loadAsync('assets/bao_board.glb'),
-loader.loadAsync('assets/seed.glb')
-];
+        let seedMeshTemplate = null;
+        seedGltf.scene.traverse((child) => {
+            if (child.isMesh && seedMeshTemplate === null) {
+                seedMeshTemplate = child;
+            }
+        });
 
-try {
-const [boardGltf, seedGltf] = await Promise.all(assetPromises);
+        if (!seedMeshTemplate) throw new Error('No mesh found in seed.glb');
 
-const boardModel = boardGltf.scene;
-boardModel.scale.set(320, 220, 320);
+        seedMeshTemplate.geometry.computeBoundingBox();
+        const center = new THREE.Vector3();
+        seedMeshTemplate.geometry.boundingBox.getCenter(center);
+        seedMeshTemplate.geometry.translate(-center.x, -center.y, -center.z);
+        seedMeshTemplate.scale.set(2, 2, 2);
+        seedMeshTemplate.castShadow = true;
 
-boardModel.traverse((object) => {
-// Find the main board mesh based on the name you logged.
-if (object.isMesh && object.name === 'BaoBoard_WoodBoard_0') {
-console.log("Found the main interactive board mesh:", object.name);
-object.material = mainBoardMaterial;
-object.receiveShadow = true;
-object.castShadow = true;
-
-// Store this single mesh for raycasting.
-interactiveBoardMesh = object;
-interactivePits.push(object); // Add to the array for the raycaster
-}
-});
-
-if (!interactiveBoardMesh) {
-console.warn("Could not find the 'BaoBoard_WoodBoard_0' mesh in the model!");
-}
-
-let seedMeshTemplate = null;
-seedGltf.scene.traverse(child => {
-if (child.isMesh && seedMeshTemplate === null) {
-seedMeshTemplate = child;
-}
-});
-
-if (!seedMeshTemplate) throw new Error("No mesh found in seed.glb");
-
-seedMeshTemplate.geometry.computeBoundingBox();
-const center = new THREE.Vector3();
-seedMeshTemplate.geometry.boundingBox.getCenter(center);
-seedMeshTemplate.geometry.translate(-center.x, -center.y, -center.z);
-
-seedMeshTemplate.scale.set(2, 2, 2);
-seedMeshTemplate.castShadow = true;
-
-return { boardModel, seedMeshTemplate };
-} catch (error) {
-console.error("Error loading game assets:", error);
-return {
-boardModel: new THREE.Group(),
-seedMeshTemplate: new THREE.Mesh(new THREE.SphereGeometry(0.25))
-};
-}
-
+        dracoLoader.dispose();
+        return { boardModel, seedMeshTemplate };
+    } catch (error) {
+        console.error('Error loading 3D game assets, falling back to procedural geometry:', error);
+        dracoLoader.dispose();
+        const fallbackBoard = new THREE.Mesh(
+            new THREE.BoxGeometry(360, 22, 180),
+            mainBoardMaterial
+        );
+        const fallbackSeed = new THREE.Mesh(
+            new THREE.SphereGeometry(4.5, 12, 12),
+            new THREE.MeshStandardMaterial({ color: 0xc9a35f, roughness: 0.35 })
+        );
+        return { boardModel: fallbackBoard, seedMeshTemplate: fallbackSeed };
+    }
 }

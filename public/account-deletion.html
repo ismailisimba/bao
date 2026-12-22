@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Account Deletion – Bao</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="doc-page">
+    <header class="app-bar">
+        <a class="brand-lockup doc-brand" href="/">
+            <img src="icons/icon.svg" alt="" width="32" height="32" class="brand-icon">
+            <span class="brand-title">BAO</span>
+        </a>
+        <a class="btn btn-ghost btn-sm" href="/">← Back to game</a>
+    </header>
+    <main class="doc-container">
+        <h1>Delete your Bao account</h1>
+        <p>You can permanently delete your online Bao account directly inside the app or below.</p>
+
+        <h2>Option 1: In the Bao app</h2>
+        <ol>
+            <li>Open Bao and tap the <strong>Settings (⚙)</strong> button.</li>
+            <li>Scroll to <strong>Online account</strong> and select <strong>Delete account</strong>.</li>
+            <li>Confirm deletion. Your username, PIN hash, Google link, and email are deleted immediately.</li>
+        </ol>
+
+        <h2>Option 2: Delete via Username &amp; PIN here</h2>
+        <p>Sign in with your Username and PIN to delete your online account right away:</p>
+        <form id="web-delete-form" class="doc-form">
+            <label class="field-wrap">
+                <span class="field-label">Username</span>
+                <input type="text" id="del-username" required autocomplete="username">
+            </label>
+            <label class="field-wrap">
+                <span class="field-label">PIN</span>
+                <input type="password" id="del-pin" required inputmode="numeric" autocomplete="current-password">
+            </label>
+            <button type="submit" class="btn btn-danger-solid" id="del-submit-btn">Permanently delete account</button>
+            <p id="del-status" class="doc-status" role="status"></p>
+        </form>
+
+        <h2>What happens when you delete your account</h2>
+        <ul>
+            <li>Your login credentials, username, Google ID, and email are permanently removed immediately.</li>
+            <li>Your display name on past leaderboard/match history records is anonymized to <code>Deleted Player</code>.</li>
+            <li>Need help deleting a Google-only account? Email <a href="mailto:support@mnembo.com">support@mnembo.com</a> from your registered address and we will erase it within 48 hours.</li>
+        </ul>
+    </main>
+    <script type="module" src="js/account-deletion.js"></script>
+</body>
+</html>

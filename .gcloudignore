@@ -1,10 +1,22 @@
-# Node dependencies
-server/node_modules
-
-# Environment variables file
+# Exclude local/mobile/dev artifacts from Cloud Run source builds
+.git/
+node_modules/
+server/node_modules/
 server/.env
-
-!public/assets
-
-# macOS folder
+.env
+android/
+dist-mobile/
+resources/
+store-assets/
+tests/
+private/
+_scratch/
+scripts/
+*.jks
+*.keystore
 .DS_Store
+.idea/
+
+# Keep vendored offline client libs & slim compressed 3D assets in the Cloud Run image!
+!public/vendor/
+!public/assets/

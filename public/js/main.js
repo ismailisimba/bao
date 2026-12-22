@@ -1,498 +1,1945 @@
+// Bao Game Unified Offline-First + Online Multiplayer Controller (Plain JS ESM)
+import {
+    createGame,
+    getLegalMoves,
+    makeMove,
+    countPlayerSeeds,
+    normalizeVariant,
+} from '/shared/bao-engine.js';
+import { chooseBestMove, getHintMove } from '/shared/bao-ai.js';
+
 import GameScene from './GameScene.js';
-import { connectToServer, joinGame, leaveGame, sendMove } from './socket-client.js';
+import Board2D from './Board2D.js';
+import { audio } from './audio.js';
+import {
+    isNativeApp,
+    getPlatformName,
+    apiUrl,
+    getPublicWebBase,
+    setHapticsEnabled,
+    hapticLight,
+    shareInvite,
+    isOnlineNow,
+    watchNetwork,
+    initNativeBridge,
+} from './native.js';
+import {
+    loadSettings,
+    saveSettings,
+    loadOfflineSave,
+    saveOfflineMatch,
+    clearOfflineSave,
+    loadOfflineStats,
+    recordOfflineOutcome,
+    loadToken,
+    saveToken,
+} from './offline-store.js';
+import {
+    connectToServer,
+    disconnectServer,
+    joinLobbyRoom,
+    leaveLobbyRoom,
+    joinMatchQueue,
+    leaveMatchQueue,
+    joinGameRoom,
+    leaveGameRoom,
+    sendMove,
+    resignGame,
+    offerDraw,
+    respondDraw,
+    requestRematch,
+    sendEmote,
+} from './socket-client.js';
+import {
+    el,
+    openModal,
+    closeModal,
+    confirmAction,
+    showToast,
+    formatTimeClock,
+} from './ui-helpers.js';
 
-// --- State ---
+// =========================================================================
+// APP STATE
+// =========================================================================
+let settings = null;
 let token = null;
-let currentGameId = null;
-let myProfileId = null;
-let gameSceneInstance = null;
-let lobbyPollInterval = null;
-let pendingInviteCode = null;
-let pendingInviteHostName = null;
+let authUser = null; // { userId, baoProfileId, displayName, isGuest, authProvider, elo }
+let isOnline = true;
+let activeScreen = 'home-screen';
 
-// --- Screen helpers ---
-function showScreen(id) {
-    ['auth-screen', 'lobby-screen', 'game-screen'].forEach(s => {
-        const el = document.getElementById(s);
-        if (el) el.style.display = s === id ? (id === 'lobby-screen' ? 'flex' : 'block') : 'none';
+// Active session: { kind: 'offline-ai' | 'passplay' | 'online', gameId?, variant, difficulty?, state, history: [], myPlayerNum, inviteCode?, timeControl?, turnDeadline?, presence? }
+let session = null;
+let selectedPitForChoice = null;
+let pendingInviteCode = null;
+let pendingInviteInfo = null;
+let pendingPostAuthAction = null;
+let googleAuthConfig = { googleSignInEnabled: false, googleClientId: null };
+let isInQueue = false;
+let clockInterval = null;
+let reconnectInterval = null;
+let reconnectGraceDeadline = null;
+let lastEloSummary = null;
+let leaderboardPage = 1;
+
+// Board renderers (lazy-initialized)
+let scene3D = null;
+let board2D = null;
+let activeBoard = null;
+
+// Dedicated AI Web Worker (with graceful inline fallback)
+let aiWorker = null;
+let aiReqCounter = 0;
+const aiPending = new Map();
+
+function initAiWorker() {
+    if (aiWorker || typeof Worker === 'undefined') return;
+    try {
+        aiWorker = new Worker('./js/ai-worker.js', { type: 'module' });
+        aiWorker.addEventListener('message', (e) => {
+            const { id, ok, move } = e.data || {};
+            const resolver = aiPending.get(id);
+            if (!resolver) return;
+            aiPending.delete(id);
+            resolver(ok ? move : null);
+        });
+        aiWorker.addEventListener('error', () => {
+            // Worker failed (e.g. older WebView) — fall back cleanly to inline AI
+            aiWorker = null;
+            for (const resolver of aiPending.values()) resolver(null);
+            aiPending.clear();
+        });
+    } catch {
+        aiWorker = null;
+    }
+}
+
+function requestAiMove(state, difficulty, type = 'move') {
+    initAiWorker();
+    if (!aiWorker) {
+        return new Promise((resolve) => {
+            setTimeout(() => {
+                resolve(type === 'hint' ? getHintMove(state) : chooseBestMove(state, { difficulty }));
+            }, 60);
+        });
+    }
+    return new Promise((resolve) => {
+        const id = ++aiReqCounter;
+        const timeout = setTimeout(() => {
+            if (aiPending.has(id)) {
+                aiPending.delete(id);
+                resolve(chooseBestMove(state, { difficulty, maxTimeMs: 120 }));
+            }
+        }, 2500);
+        aiPending.set(id, (move) => {
+            clearTimeout(timeout);
+            resolve(move);
+        });
+        aiWorker.postMessage({ id, type, state, difficulty });
     });
 }
 
-// --- JWT helper ---
+// =========================================================================
+// HELPERS
+// =========================================================================
 function parseJwt(t) {
-    try { return JSON.parse(atob(t.split('.')[1])); } catch { return null; }
-}
-
-// =========================================================
-// AUTH TAB SWITCHER
-// =========================================================
-window.switchTab = function(tab) {
-    document.getElementById('login-form').classList.toggle('hidden', tab !== 'login');
-    document.getElementById('register-form').classList.toggle('hidden', tab !== 'register');
-    document.getElementById('tab-login').classList.toggle('active', tab === 'login');
-    document.getElementById('tab-register').classList.toggle('active', tab !== 'login');
-    document.getElementById('login-error').textContent = '';
-    document.getElementById('register-error').textContent = '';
-};
-
-// =========================================================
-// LOGIN
-// =========================================================
-document.getElementById('login-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const username = document.getElementById('login-username').value.trim();
-    const pin = document.getElementById('login-pin').value.trim();
-    const errEl = document.getElementById('login-error');
-    const btn = document.getElementById('login-btn');
-    errEl.textContent = '';
-    btn.disabled = true; btn.textContent = 'Logging in…';
-
     try {
-        const res = await fetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, pin }),
-        });
-        const data = await res.json();
-        if (!res.ok) { errEl.textContent = data.message || 'Login failed.'; return; }
-        await onAuthSuccess(data.token);
-    } catch { errEl.textContent = 'Network error. Please try again.'; }
-    finally { btn.disabled = false; btn.textContent = 'Login'; }
-});
-
-// =========================================================
-// REGISTER
-// =========================================================
-document.getElementById('register-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const username = document.getElementById('reg-username').value.trim();
-    const pin = document.getElementById('reg-pin').value.trim();
-    const displayName = document.getElementById('reg-displayname').value.trim();
-    const errEl = document.getElementById('register-error');
-    const btn = document.getElementById('register-btn');
-    errEl.textContent = '';
-
-    if (pin.length < 4 || pin.length > 8 || !/^\d+$/.test(pin)) {
-        errEl.textContent = 'PIN must be 4–8 digits.'; return;
+        const b64 = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        return JSON.parse(atob(b64));
+    } catch {
+        return null;
     }
-    btn.disabled = true; btn.textContent = 'Creating…';
-    try {
-        const res = await fetch('/api/auth/register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, pin, displayName }),
-        });
-        const data = await res.json();
-        if (!res.ok) { errEl.textContent = data.message || 'Registration failed.'; return; }
-        await onAuthSuccess(data.token);
-    } catch { errEl.textContent = 'Network error. Please try again.'; }
-    finally { btn.disabled = false; btn.textContent = 'Create Account'; }
-});
-
-// =========================================================
-// RANDOM ACCOUNT GENERATOR
-// =========================================================
-async function fetchSuggestion() {
-    const res = await fetch('/api/auth/generate');
-    return res.json();
 }
 
-document.getElementById('gen-suggest-btn').addEventListener('click', async () => {
-    const box = document.getElementById('generate-box');
-    box.style.display = 'block';
-    document.getElementById('gen-username').textContent = '…';
-    document.getElementById('gen-pin').textContent = '…';
-    const { username, pin } = await fetchSuggestion();
-    document.getElementById('gen-username').textContent = username;
-    document.getElementById('gen-pin').textContent = pin;
-});
+async function apiFetch(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    return fetch(apiUrl(path), { ...options, headers });
+}
 
-document.getElementById('gen-refresh-btn').addEventListener('click', async () => {
-    document.getElementById('gen-username').textContent = '…';
-    document.getElementById('gen-pin').textContent = '…';
-    const { username, pin } = await fetchSuggestion();
-    document.getElementById('gen-username').textContent = username;
-    document.getElementById('gen-pin').textContent = pin;
-});
-
-document.getElementById('gen-use-btn').addEventListener('click', () => {
-    const username = document.getElementById('gen-username').textContent;
-    const pin = document.getElementById('gen-pin').textContent;
-    if (username === '—' || username === '…') return;
-    document.getElementById('reg-username').value = username;
-    document.getElementById('reg-pin').value = pin;
-    document.getElementById('reg-displayname').value = '';
-    document.getElementById('generate-box').style.display = 'none';
-    document.getElementById('register-btn').focus();
-});
-
-// =========================================================
-// AUTH SUCCESS
-// =========================================================
-async function onAuthSuccess(t) {
-    token = t;
-    const payload = parseJwt(token);
-    myProfileId = payload.baoProfileId;
-    localStorage.setItem('bao_token', token);
-    connectToServer(token, onGameStateUpdate, () => refreshLobbyGames());
-
-    // Handle pending invite
-    if (pendingInviteCode) {
-        await showLobby();
-        handlePendingInvite();
+function showScreen(screenId) {
+    activeScreen = screenId;
+    for (const id of ['home-screen', 'lobby-screen', 'game-screen']) {
+        const node = document.getElementById(id);
+        if (node) node.hidden = id !== screenId;
+    }
+    if (screenId === 'lobby-screen') {
+        joinLobbyRoom();
     } else {
-        await showLobby();
+        leaveLobbyRoom();
+    }
+    if (screenId !== 'game-screen') {
+        scene3D?.setPaused(true);
+        stopTimers();
+    } else if (settings?.renderMode === '3d') {
+        scene3D?.setPaused(false);
     }
 }
 
-// =========================================================
-// LOBBY
-// =========================================================
-async function showLobby() {
-    stopLobbyPoll();
-    const payload = parseJwt(token);
-    document.getElementById('player-name').textContent = payload.displayName;
-    showScreen('lobby-screen');
-
-    if (pendingInviteCode) handlePendingInvite();
-
-    await Promise.all([refreshLobbyGames(), refreshActiveGames(), refreshResults()]);
-    startLobbyPoll();
+function updateNetworkUI(online) {
+    isOnline = Boolean(online);
+    const pill = document.getElementById('network-pill');
+    const txt = document.getElementById('network-pill-text');
+    if (pill) {
+        pill.classList.toggle('online', isOnline);
+        pill.classList.toggle('offline', !isOnline);
+    }
+    if (txt) txt.textContent = isOnline ? 'Online' : 'Offline';
 }
 
-function startLobbyPoll() {
-    stopLobbyPoll();
-    lobbyPollInterval = setInterval(() => {
-        refreshLobbyGames();
-        refreshActiveGames();
-    }, 5000);
-}
-function stopLobbyPoll() {
-    if (lobbyPollInterval) { clearInterval(lobbyPollInterval); lobbyPollInterval = null; }
-}
+// =========================================================================
+// BOARD RENDERER LIFECYCLE (3D + 2D)
+// =========================================================================
+async function ensureActiveBoard() {
+    const use2D = settings.renderMode === '2d';
+    const canvas = document.getElementById('game-canvas');
+    const overlay = document.getElementById('pit-count-overlay');
+    const host2D = document.getElementById('board-2d-host');
+    const toggleBtn = document.getElementById('toggle-render-btn');
 
-async function refreshLobbyGames() {
-    const indicator = document.getElementById('lobby-refresh-indicator');
-    if (indicator) indicator.textContent = '⟳';
-    try {
-        const res = await fetch('/api/games', { headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) return;
-        const games = await res.json();
-        const list = document.getElementById('open-games-list');
-        list.innerHTML = '';
-        if (games.length === 0) {
-            list.innerHTML = '<li class="empty-state"><div class="icon">🎮</div>No open games. Create one!</li>';
-        } else {
-            games.forEach(g => {
-                const li = document.createElement('li');
-                li.className = 'game-item';
-                li.innerHTML = `
-                    <span class="game-item-name">👤 ${g.player1_name}</span>
-                    <span class="game-item-badge ${g.is_private ? 'private' : ''}">${g.is_private ? 'Private' : 'Public'}</span>
-                `;
-                li.addEventListener('click', () => handleJoinGame(g.id));
-                list.appendChild(li);
+    if (use2D) {
+        if (canvas) canvas.hidden = true;
+        if (overlay) overlay.hidden = true;
+        if (host2D) host2D.hidden = false;
+        scene3D?.setPaused(true);
+
+        if (!board2D) {
+            board2D = new Board2D(host2D, handlePitTap, {
+                animSpeed: settings.animSpeed,
+                showPitCounts: settings.showPitCounts,
             });
-        }
-    } catch { /* silent */ }
-    finally { if (indicator) indicator.textContent = ''; }
-}
-
-async function refreshActiveGames() {
-    try {
-        const res = await fetch('/api/games/active', { headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) return;
-        const games = await res.json();
-        const container = document.getElementById('active-games-container');
-        const list = document.getElementById('active-games-list');
-        list.innerHTML = '';
-
-        if (games.length === 0) {
-            container.style.display = 'none';
+            await board2D.init();
         } else {
-            container.style.display = 'block';
-            games.forEach(g => {
-                const li = document.createElement('li');
-                li.className = 'game-item';
-                // Active game logic
-                const vsText = g.vsAi ? '🤖 Computer' : `👤 ${g.opponentName}`;
-                li.innerHTML = `
-                    <span class="game-item-name">vs ${vsText}</span>
-                    <span class="game-item-badge ${g.status === 'active' ? '' : 'private'}">${g.status === 'active' ? 'In Progress' : 'Waiting'}</span>
-                `;
-                li.addEventListener('click', () => {
-                    currentGameId = g.id;
-                    joinGame(currentGameId);
-                    showGame();
-                });
-                list.appendChild(li);
-            });
+            board2D.setOptions({ animSpeed: settings.animSpeed, showPitCounts: settings.showPitCounts });
         }
-    } catch { /* silent */ }
-}
-
-async function refreshResults() {
-    try {
-        const res = await fetch('/api/games/results', { headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) return;
-        const results = await res.json();
-        const list = document.getElementById('game-results-list');
-        list.innerHTML = '';
-        if (results.length === 0) {
-            list.innerHTML = '<li class="result-item" style="color:var(--cream-dim);opacity:0.6;">No results yet.</li>';
-            return;
-        }
-        results.forEach(r => {
-            const li = document.createElement('li');
-            li.className = 'result-item';
-            const aiTag = r.is_vs_ai ? '<span class="ai-badge">vs AI</span>' : '';
-            const time = new Date(r.created_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
-            li.innerHTML = `<span class="winner">🏆 ${r.winner_name}</span>${aiTag}<span class="vs">beat</span><span class="loser">${r.loser_name}</span><div class="time">${time}</div>`;
-            list.appendChild(li);
-        });
-    } catch { /* silent */ }
-}
-
-// =========================================================
-// INVITE LINK HANDLING
-// =========================================================
-function handlePendingInvite() {
-    if (!pendingInviteCode) return;
-    const banner = document.getElementById('lobby-invite-banner');
-    const hostEl = document.getElementById('lobby-invite-host');
-    const joinBtn = document.getElementById('lobby-join-invite-btn');
-    if (pendingInviteHostName) hostEl.textContent = pendingInviteHostName;
-    banner.style.display = 'block';
-    joinBtn.onclick = async () => {
-        banner.style.display = 'none';
-        await handleJoinByInviteCode(pendingInviteCode);
-        pendingInviteCode = null;
-        pendingInviteHostName = null;
-    };
-}
-
-async function handleJoinByInviteCode(code) {
-    try {
-        const res = await fetch(`/api/games/invite/${code}`, { headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) { showToast('Invite link expired or already used.', 'error'); return; }
-        const game = await res.json();
-        await handleJoinGame(game.id);
-    } catch { showToast('Could not join invite game.', 'error'); }
-}
-
-// =========================================================
-// CREATE GAME BUTTONS
-// =========================================================
-document.getElementById('play-ai-btn').addEventListener('click', () => handleCreateGame({ vsAi: true }));
-document.getElementById('create-public-btn').addEventListener('click', () => handleCreateGame({ isPrivate: false }));
-document.getElementById('create-private-btn').addEventListener('click', async () => {
-    await handleCreateGame({ isPrivate: true });
-});
-
-async function handleCreateGame({ vsAi = false, isPrivate = false } = {}) {
-    try {
-        const res = await fetch('/api/games', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ vsAi, isPrivate }),
-        });
-        if (!res.ok) { showToast('Failed to create game.', 'error'); return; }
-        const game = await res.json();
-        currentGameId = game.id;
-
-        if (isPrivate && game.inviteCode) {
-            const link = `${window.location.origin}?invite=${game.inviteCode}`;
-            const box = document.getElementById('invite-box');
-            const input = document.getElementById('invite-link-input');
-            box.style.display = 'block';
-            input.value = link;
-            showToast('Invite link created! Share it with your friend.', 'success');
-        }
-
-        joinGame(currentGameId);
-        await showGame();
-    } catch { showToast('Network error.', 'error'); }
-}
-
-// =========================================================
-// JOIN GAME
-// =========================================================
-async function handleJoinGame(gameId) {
-    try {
-        const res = await fetch(`/api/games/${gameId}/join`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) {
-            const d = await res.json();
-            showToast(d.message || 'Failed to join game.', 'error');
-            refreshLobbyGames();
-            return;
-        }
-        currentGameId = gameId;
-        joinGame(currentGameId);
-        await showGame();
-    } catch { showToast('Network error.', 'error'); }
-}
-
-// =========================================================
-// SHOW GAME SCREEN
-// =========================================================
-async function showGame() {
-    stopLobbyPoll();
-    // Show loading overlay before init
-    const overlay = document.getElementById('loading-overlay');
-    if (overlay) {
-        overlay.classList.remove('hidden');
-        // Reset progress
-        const bar = document.getElementById('loading-bar');
-        const status = document.getElementById('loading-status');
-        if (bar) bar.style.width = '0%';
-        if (status) status.textContent = 'Initializing…';
+        board2D.onAnimationComplete = handleAnimationComplete;
+        activeBoard = board2D;
+        if (toggleBtn) toggleBtn.textContent = '3D';
+        document.getElementById('loading-overlay')?.classList.add('hidden');
+        return activeBoard;
     }
-    showScreen('game-screen');
-    if (!gameSceneInstance) {
-        const canvas = document.getElementById('game-canvas');
-        gameSceneInstance = new GameScene(canvas, handlePitClick);
-        // Fire game-over toast exactly when the last animation + turn-transition ends
-        gameSceneInstance.onAnimationComplete = (finalState) => {
-            if (!finalState.gameOver) return;
-            const winner  = finalState.winner;
-            const myNum   = finalState.player1_id === myProfileId ? 1 : 2;
-            const winnerName = winner === 1
-                ? (finalState.player1_name || 'Player 1')
-                : (finalState.player2_name || 'Player 2');
-            const isMyWin = winner === myNum;
-            const msg = isMyWin ? `🎉 You won! Great game!` : `😔 ${winnerName} wins. Better luck next time!`;
-            showToast(msg, isMyWin ? 'success' : 'error');
-        };
-        await gameSceneInstance.init();
-    } else {
-        // Scene already initialized, just hide overlay immediately
-        if (overlay) overlay.classList.add('hidden');
-    }
-}
 
-// =========================================================
-// BACK TO LOBBY
-// =========================================================
-document.getElementById('back-to-lobby-btn').addEventListener('click', async () => {
-    if (currentGameId) leaveGame(currentGameId);
-    currentGameId = null;
-    await showLobby();
-});
+    // 3D Mode with automatic WebGL fallback to 2D
+    if (host2D) host2D.hidden = true;
+    if (canvas) canvas.hidden = false;
+    if (overlay) overlay.hidden = false;
 
-document.getElementById('switch-env-btn').addEventListener('click', () => {
-    if (gameSceneInstance) {
-        const nextEnv = gameSceneInstance.cycleEnvironment();
-        const btn = document.getElementById('switch-env-btn');
-        const labels = {
-            'zanzibar': '🌍 Environment: Zanzibar Coast',
-            'serengeti': '🌍 Environment: Serengeti Plains',
-            'kilwa': '🌍 Environment: Kilwa Ruins'
-        };
-        btn.textContent = labels[nextEnv] || '🌍 Switch Environment';
-    }
-});
-
-// =========================================================
-// GAME: pit click & state update
-// =========================================================
-function handlePitClick(pitIndex) {
-    sendMove(currentGameId, { pitIndex });
-}
-
-function onGameStateUpdate(updateData) {
-    if (!gameSceneInstance) return;
-    if (updateData.moveSequence && updateData.finalState) {
-        // Animation (and any game-over toast) is handled inside GameScene
-        // via the onAnimationComplete callback set in showGame().
-        gameSceneInstance.playMoveAnimation(updateData.moveSequence, updateData.finalState, myProfileId);
-    } else {
-        gameSceneInstance.renderGameState(updateData, myProfileId);
-    }
-}
-
-// =========================================================
-// LOGOUT
-// =========================================================
-document.getElementById('logout-btn').addEventListener('click', () => {
-    stopLobbyPoll();
-    if (currentGameId) leaveGame(currentGameId);
-    localStorage.removeItem('bao_token');
-    token = null; myProfileId = null; currentGameId = null;
-    showScreen('auth-screen');
-});
-
-// =========================================================
-// INIT
-// =========================================================
-
-async function init() {
-    // Check for invite code in URL first
-    const params = new URLSearchParams(window.location.search);
-    const inviteCode = params.get('invite');
-    if (inviteCode) {
-        pendingInviteCode = inviteCode.toUpperCase();
-        // Show invite banner on auth screen
-        document.getElementById('invite-banner').style.display = 'block';
-        // Try to pre-fetch host name
+    if (!scene3D) {
         try {
-            // We don't have auth yet, so we'll resolve it post-login
-            // Just store the code for now
-        } catch { /* ignore */ }
-        // Clear from URL without reload
-        window.history.replaceState({}, '', window.location.pathname);
+            const loading = document.getElementById('loading-overlay');
+            loading?.classList.remove('hidden');
+            scene3D = new GameScene(canvas, handlePitTap, {
+                environment: settings.environment,
+                showPitCounts: settings.showPitCounts,
+                animSpeed: settings.animSpeed,
+                graphicsQuality: settings.graphicsQuality,
+            });
+            scene3D.onAnimationComplete = handleAnimationComplete;
+            await scene3D.init();
+        } catch (err) {
+            console.warn('WebGL 3D unavailable, switching to 2D Tactile Board:', err);
+            settings = await saveSettings({ renderMode: '2d' });
+            showToast('Switched to 2D board for best compatibility.', 'info');
+            return ensureActiveBoard();
+        }
+    } else {
+        scene3D.setOptions({
+            environment: settings.environment,
+            showPitCounts: settings.showPitCounts,
+            animSpeed: settings.animSpeed,
+            graphicsQuality: settings.graphicsQuality,
+        });
+        scene3D.onAnimationComplete = handleAnimationComplete;
+        scene3D.setPaused(false);
+        document.getElementById('loading-overlay')?.classList.add('hidden');
     }
 
-    const savedToken = localStorage.getItem('bao_token');
-    if (!savedToken) { showScreen('auth-screen'); return; }
+    activeBoard = scene3D;
+    if (toggleBtn) toggleBtn.textContent = '2D';
+    return activeBoard;
+}
 
-    const payload = parseJwt(savedToken);
-    if (!payload || (payload.exp && payload.exp * 1000 < Date.now())) {
-        localStorage.removeItem('bao_token');
-        showScreen('auth-screen');
+// =========================================================================
+// HOME HUB REFRESH
+// =========================================================================
+async function refreshHomeHub() {
+    // Variant buttons
+    document.getElementById('variant-classic-btn')?.classList.toggle('active', settings.variant === 'classic');
+    document.getElementById('variant-kiswahili-btn')?.classList.toggle('active', settings.variant === 'kiswahili');
+
+    // Difficulty chips
+    document.querySelectorAll('.chip-btn[data-diff]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.diff === settings.difficulty);
+    });
+
+    // Saved offline matches
+    const [aiSave, ppSave, stats] = await Promise.all([
+        loadOfflineSave('ai'),
+        loadOfflineSave('passplay'),
+        loadOfflineStats(),
+    ]);
+
+    const resumeAiBtn = document.getElementById('resume-offline-ai-btn');
+    if (resumeAiBtn) {
+        resumeAiBtn.hidden = !aiSave;
+        if (aiSave) {
+            const vLabel = aiSave.variant === 'kiswahili' ? 'Kiswahili' : 'Classic';
+            resumeAiBtn.textContent = `Resume saved (${vLabel} · ${aiSave.difficulty})`;
+        }
+    }
+
+    const resumePpBtn = document.getElementById('resume-passplay-btn');
+    if (resumePpBtn) resumePpBtn.hidden = !ppSave;
+
+    const totalAiW = Object.values(stats.ai).reduce((a, b) => a + (b.wins || 0), 0);
+    const totalAiL = Object.values(stats.ai).reduce((a, b) => a + (b.losses || 0), 0);
+    const statEl = document.getElementById('offline-ai-stat');
+    if (statEl) {
+        statEl.textContent = `Local record: ${totalAiW}W – ${totalAiL}L${stats.bestStreak > 1 ? ` · Best streak: ${stats.bestStreak}` : ''}`;
+    }
+
+    // Local P1/P2 names
+    const p1In = document.getElementById('local-p1-name');
+    const p2In = document.getElementById('local-p2-name');
+    if (p1In && settings.player1LocalName) p1In.value = settings.player1LocalName;
+    if (p2In && settings.player2LocalName) p2In.value = settings.player2LocalName;
+
+    // Online account preview
+    const accLabel = document.getElementById('home-account-label');
+    const eloPill = document.getElementById('home-elo-pill');
+    if (authUser) {
+        if (accLabel) accLabel.textContent = `${authUser.displayName}${authUser.isGuest ? ' (Guest)' : ''}`;
+        if (eloPill) {
+            eloPill.hidden = false;
+            eloPill.textContent = `${authUser.elo ?? 1200} ELO`;
+        }
+    } else {
+        if (accLabel) accLabel.textContent = isOnline ? 'Sign in or play as guest' : 'Offline — local modes ready';
+        if (eloPill) eloPill.hidden = true;
+    }
+
+    // Invite banner on Home
+    const callout = document.getElementById('home-invite-callout');
+    if (callout) {
+        callout.hidden = !pendingInviteCode;
+        if (pendingInviteCode) {
+            const sum = document.getElementById('home-invite-summary');
+            if (sum) {
+                const host = pendingInviteInfo?.hostName || 'A friend';
+                const vName = pendingInviteInfo?.variant === 'kiswahili' ? 'Bao la Kiswahili' : 'Bao Classic';
+                sum.textContent = `${host} invited you to a ${vName} match (code ${pendingInviteCode}).`;
+            }
+        }
+    }
+}
+
+// =========================================================================
+// OFFLINE GAMEPLAY (VS AI & PASS AND PLAY)
+// =========================================================================
+async function startOfflineMatch({ kind, resumeSave = null }) {
+    lastEloSummary = null;
+    selectedPitForChoice = null;
+    hideDirectionPicker();
+    hideWaitingRoom();
+
+    if (resumeSave) {
+        session = {
+            kind,
+            variant: resumeSave.variant || 'classic',
+            difficulty: resumeSave.difficulty || settings.difficulty,
+            state: resumeSave.state,
+            history: resumeSave.history || [],
+            myPlayerNum: 1,
+            p1Name: resumeSave.p1Name || 'You',
+            p2Name: resumeSave.p2Name || (kind === 'offline-ai' ? `Computer (${labelDifficulty(resumeSave.difficulty)})` : 'Player 2'),
+        };
+    } else {
+        const variant = settings.variant;
+        const difficulty = settings.difficulty;
+        const p1Name = kind === 'passplay'
+            ? (document.getElementById('local-p1-name')?.value.trim() || 'Player 1')
+            : (authUser?.displayName || 'You');
+        const p2Name = kind === 'passplay'
+            ? (document.getElementById('local-p2-name')?.value.trim() || 'Player 2')
+            : `Computer (${labelDifficulty(difficulty)})`;
+
+        if (kind === 'passplay') {
+            settings = await saveSettings({ player1LocalName: p1Name, player2LocalName: p2Name });
+        }
+
+        const state = createGame(variant);
+        state.player1_name = p1Name;
+        state.player2_name = p2Name;
+        state.vsAi = kind === 'offline-ai';
+        session = {
+            kind,
+            variant,
+            difficulty,
+            state,
+            history: [],
+            myPlayerNum: 1,
+            p1Name,
+            p2Name,
+        };
+        await saveOfflineMatch(kind === 'passplay' ? 'passplay' : 'ai', session);
+    }
+
+    showScreen('game-screen');
+    setupGameControlsForSession();
+    const board = await ensureActiveBoard();
+    const viewP1 = session.kind === 'passplay' && settings.autoFlipPassPlay
+        ? session.state.currentPlayer === 1
+        : true;
+    board.orientCameraForPlayer(viewP1, true);
+    board.renderGameState(session.state, viewP1);
+    updateGameHud();
+    refreshLegalHighlights();
+
+    if (session.kind === 'offline-ai' && !session.state.gameOver && session.state.currentPlayer === 2) {
+        triggerOfflineAiTurn();
+    }
+}
+
+function labelDifficulty(diff) {
+    return { easy: 'Beginner', medium: 'Club', hard: 'Champion', master: 'Master' }[diff] || 'Club';
+}
+
+async function executeOfflineMove(move) {
+    if (!session || session.state.gameOver) return;
+    // Save snapshot for Undo (only save on human turn so Undo returns to human's decision!)
+    if (session.kind === 'passplay' || session.state.currentPlayer === 1) {
+        session.history.push(structuredClone(session.state));
+        if (session.history.length > 8) session.history.shift();
+    }
+
+    const res = makeMove(session.state, move);
+    if (!res.ok) {
+        audio.playInvalid();
+        showToast(res.error || 'Invalid move', 'error');
         return;
     }
 
-    token = savedToken;
-    myProfileId = payload.baoProfileId;
-    connectToServer(token, onGameStateUpdate, () => refreshLobbyGames());
+    res.finalState.player1_name = session.p1Name;
+    res.finalState.player2_name = session.p2Name;
+    res.finalState.vsAi = session.kind === 'offline-ai';
+    session.state = res.finalState;
 
-    if (pendingInviteCode) {
-        await showLobby();
-        handlePendingInvite();
+    hideDirectionPicker();
+    selectedPitForChoice = null;
+    activeBoard?.setSelectedPit(null);
+    activeBoard?.setHintPit(null);
+    activeBoard?.setLegalMoves([]);
+
+    const viewP1 = session.kind === 'passplay' && settings.autoFlipPassPlay
+        ? session.state.currentPlayer === 1
+        : true;
+    activeBoard?.playMoveAnimation(res.moveSequence, session.state, viewP1);
+
+    await saveOfflineMatch(session.kind === 'passplay' ? 'passplay' : 'ai', session);
+}
+
+async function triggerOfflineAiTurn() {
+    if (!session || session.kind !== 'offline-ai' || session.state.gameOver || session.state.currentPlayer !== 2) return;
+    const msgEl = document.getElementById('ui-message');
+    if (msgEl) msgEl.textContent = `${session.p2Name} is thinking…`;
+
+    const startedAt = Date.now();
+    const stateSnapshot = session.state;
+    const move = await requestAiMove(stateSnapshot, session.difficulty, 'move');
+
+    // Ensure session wasn't exited or undone while AI thought
+    if (!session || session.kind !== 'offline-ai' || session.state !== stateSnapshot || session.state.gameOver) return;
+
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
+    if (!session || session.state !== stateSnapshot) return;
+
+    if (!move) return;
+    await executeOfflineMove(move);
+}
+
+async function handleUndo() {
+    if (!session || session.kind === 'online' || activeBoard?.isAnimating) return;
+    if (!session.history.length) {
+        showToast('No previous move to undo.', 'info');
+        return;
+    }
+    session.state = session.history.pop();
+    selectedPitForChoice = null;
+    hideDirectionPicker();
+    const viewP1 = session.kind === 'passplay' && settings.autoFlipPassPlay
+        ? session.state.currentPlayer === 1
+        : true;
+    activeBoard?.renderGameState(session.state, viewP1);
+    updateGameHud();
+    refreshLegalHighlights();
+    await saveOfflineMatch(session.kind === 'passplay' ? 'passplay' : 'ai', session);
+}
+
+async function handleHint() {
+    if (!session || session.kind === 'online' || activeBoard?.isAnimating || session.state.gameOver) return;
+    if (session.kind === 'offline-ai' && session.state.currentPlayer !== 1) return;
+    const msgEl = document.getElementById('ui-message');
+    if (msgEl) msgEl.textContent = 'Analyzing best move…';
+
+    const hint = await requestAiMove(session.state, 'hard', 'hint');
+    if (!hint || !session) return;
+    activeBoard?.setHintPit(hint.pitIndex);
+    const dirLabel = session.variant === 'kiswahili'
+        ? ` (${hint.kichwa ? `${hint.kichwa} Kichwa` : (hint.direction === 'cw' ? 'Right ↻' : 'Left ↺')})`
+        : '';
+    if (msgEl) msgEl.textContent = `Hint: Play highlighted pit${dirLabel}`;
+    hapticLight();
+}
+
+// =========================================================================
+// UNIFIED PIT TAP & KISWAHILI DIRECTION PICKER
+// =========================================================================
+function isMyInteractiveTurn() {
+    if (!session || !session.state || session.state.gameOver) return false;
+    if (session.kind === 'passplay') return true;
+    if (session.kind === 'offline-ai') return session.state.currentPlayer === 1;
+    if (session.kind === 'online') {
+        return session.state.status === 'active' && session.state.currentPlayer === session.myPlayerNum;
+    }
+    return false;
+}
+
+function handlePitTap(pitIndex) {
+    if (!session || activeBoard?.isAnimating) return;
+    if (!isMyInteractiveTurn()) {
+        if (session.state?.status === 'waiting') {
+            showToast('Waiting for an opponent to join.', 'info');
+        }
+        return;
+    }
+
+    const legal = getLegalMoves(session.state, session.state.currentPlayer);
+    const matching = legal.filter((m) => m.pitIndex === pitIndex);
+
+    if (matching.length === 0) {
+        audio.playInvalid();
+        const mustCapture = legal.some((m) => m.isCapture);
+        showToast(
+            mustCapture
+                ? 'Capture is mandatory — tap a green highlighted pit.'
+                : 'Tap one of the highlighted pits on your side.',
+            'info',
+            2400
+        );
+        return;
+    }
+
+    // Single unambiguous move -> execute immediately!
+    if (matching.length === 1) {
+        commitPlayerMove(matching[0]);
+        return;
+    }
+
+    // Multiple choices (e.g., Kiswahili clockwise vs counter-clockwise, or Left vs Right Kichwa)
+    selectedPitForChoice = pitIndex;
+    activeBoard?.setSelectedPit(pitIndex);
+    hapticLight();
+    showDirectionPicker(matching);
+}
+
+function showDirectionPicker(moves) {
+    const picker = document.getElementById('direction-picker');
+    const btns = document.getElementById('direction-buttons');
+    const label = document.getElementById('direction-picker-label');
+    if (!picker || !btns) return;
+
+    const isCapture = moves[0]?.isCapture;
+    if (label) {
+        label.textContent = isCapture ? 'Enter captured seeds from:' : 'Choose sowing direction:';
+    }
+
+    btns.replaceChildren();
+    for (const move of moves) {
+        const text = move.kichwa
+            ? (move.kichwa === 'left' ? '↻ Left Kichwa' : '↺ Right Kichwa')
+            : (move.direction === 'cw' ? '↻ Right (Kuliani)' : '↺ Left (Kushoto)');
+        btns.appendChild(
+            el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                textContent: text,
+                onClick: () => commitPlayerMove(move),
+            })
+        );
+    }
+    picker.hidden = false;
+}
+
+function hideDirectionPicker() {
+    const picker = document.getElementById('direction-picker');
+    if (picker) picker.hidden = true;
+}
+
+function commitPlayerMove(move) {
+    hideDirectionPicker();
+    selectedPitForChoice = null;
+    activeBoard?.setSelectedPit(null);
+
+    if (session.kind === 'online') {
+        activeBoard?.setLegalMoves([]);
+        sendMove(
+            session.gameId,
+            { pitIndex: move.pitIndex, direction: move.direction, kichwa: move.kichwa || undefined },
+            session.state.moveNumber
+        );
     } else {
-        await showLobby();
+        executeOfflineMove(move);
     }
 }
 
-// =========================================================
-// COPY INVITE LINK
-// =========================================================
-document.getElementById('copy-invite-btn').addEventListener('click', () => {
-    const input = document.getElementById('invite-link-input');
-    navigator.clipboard.writeText(input.value).then(() => {
-        showToast('Invite link copied!', 'success');
-    });
-});
+// =========================================================================
+// HUD, LEGAL HIGHLIGHTS, ANIMATION COMPLETION & TIMERS
+// =========================================================================
+function setupGameControlsForSession() {
+    const isOnlineSession = session?.kind === 'online';
+    document.getElementById('offline-controls').hidden = isOnlineSession;
+    document.getElementById('online-controls').hidden = !isOnlineSession;
+    document.getElementById('emote-tray').hidden = true;
+    document.getElementById('draw-offer-banner').hidden = true;
+    document.getElementById('reconnect-banner').hidden = true;
+}
 
-// =========================================================
-// TOAST UTILITY
-// =========================================================
-function showToast(msg, type = 'info') {
-    const colors = { success: 'rgba(106,176,76,0.9)', error: 'rgba(224,108,117,0.9)', info: 'rgba(97,175,239,0.8)' };
-    const toast = document.createElement('div');
-    toast.style.cssText = `
-        position:fixed; bottom:120px; left:50%; transform:translateX(-50%);
-        background:${colors[type]}; color:#fff; padding:11px 22px;
-        border-radius:8px; font-family:'Outfit',sans-serif; font-size:0.92rem;
-        z-index:9999; pointer-events:none; white-space:nowrap;
-        animation: fadeUp 0.3s ease;
-    `;
-    toast.textContent = msg;
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 3000);
+function refreshLegalHighlights() {
+    if (!session || !activeBoard) return;
+    if (isMyInteractiveTurn()) {
+        const legal = getLegalMoves(session.state, session.state.currentPlayer);
+        activeBoard.setLegalMoves(legal);
+        const msgEl = document.getElementById('ui-message');
+        if (msgEl && !session.state.gameOver) {
+            const mustCapture = legal.some((m) => m.isCapture);
+            if (mustCapture) {
+                msgEl.textContent = 'Your turn — capture (mtaji) is mandatory!';
+            } else if (session.variant === 'kiswahili' && session.state.phase === 'namua') {
+                msgEl.textContent = 'Your turn — tap a pit to drop a seed from hand';
+            } else {
+                msgEl.textContent = 'Your turn — tap a highlighted pit';
+            }
+        }
+    } else {
+        activeBoard.setLegalMoves([]);
+    }
+}
+
+function updateGameHud() {
+    if (!session?.state) return;
+    const st = session.state;
+    const p1Counts = countPlayerSeeds(st, 1);
+    const p2Counts = countPlayerSeeds(st, 2);
+
+    const p1Name = st.player1_name || session.p1Name || 'Player 1';
+    const p2Name = st.player2_name || session.p2Name || 'Player 2';
+
+    const p1Card = document.getElementById('player1-card');
+    const p2Card = document.getElementById('player2-card');
+    const p1NameEl = document.getElementById('player1-card-name');
+    const p2NameEl = document.getElementById('player2-card-name');
+    const p1Meta = document.getElementById('player1-card-meta');
+    const p2Meta = document.getElementById('player2-card-meta');
+    const modePill = document.getElementById('hud-mode-pill');
+    const msgEl = document.getElementById('ui-message');
+
+    const isP1You = session.kind !== 'passplay' && session.myPlayerNum === 1;
+    const isP2You = session.kind === 'online' && session.myPlayerNum === 2;
+
+    if (p1NameEl) p1NameEl.textContent = isP1You ? `${p1Name} (You)` : p1Name;
+    if (p2NameEl) p2NameEl.textContent = isP2You ? `${p2Name} (You)` : p2Name;
+
+    const formatMeta = (counts, elo) => {
+        const parts = [`${counts.inner} inner`];
+        if (counts.hand > 0) parts.push(`${counts.hand} hand`);
+        else parts.push(`${counts.total} total`);
+        if (session.kind === 'online' && elo) parts.push(`${elo} ELO`);
+        return parts.join(' · ');
+    };
+    if (p1Meta) p1Meta.textContent = formatMeta(p1Counts, st.player1_elo);
+    if (p2Meta) p2Meta.textContent = formatMeta(p2Counts, st.player2_elo);
+
+    p1Card?.classList.toggle('active-turn', !st.gameOver && st.currentPlayer === 1);
+    p2Card?.classList.toggle('active-turn', !st.gameOver && st.currentPlayer === 2);
+
+    if (modePill) {
+        modePill.textContent = st.variant === 'kiswahili'
+            ? (st.phase === 'namua' ? 'NAMUA' : 'KISWAHILI')
+            : 'CLASSIC';
+    }
+    if (msgEl && st.message) {
+        msgEl.textContent = st.message;
+    }
+
+    // Undo button disabled state
+    const undoBtn = document.getElementById('undo-btn');
+    if (undoBtn) undoBtn.disabled = !session.history?.length;
+
+    updateTurnClocks();
+}
+
+function updateTurnClocks() {
+    const p1Clock = document.getElementById('player1-clock');
+    const p2Clock = document.getElementById('player2-clock');
+    if (!p1Clock || !p2Clock) return;
+
+    const st = session?.state;
+    const hasClock = session?.kind === 'online' && st?.status === 'active' && st?.turnDeadline && !st.gameOver;
+    p1Clock.hidden = !hasClock;
+    p2Clock.hidden = !hasClock;
+    if (!hasClock) return;
+
+    const rem = Math.max(0, st.turnDeadline - Date.now());
+    const formatted = formatTimeClock(rem);
+    const urgent = rem <= 10000;
+
+    if (st.currentPlayer === 1) {
+        p1Clock.textContent = formatted;
+        p1Clock.classList.toggle('urgent', urgent);
+        p2Clock.textContent = '--:--';
+        p2Clock.classList.remove('urgent');
+    } else {
+        p2Clock.textContent = formatted;
+        p2Clock.classList.toggle('urgent', urgent);
+        p1Clock.textContent = '--:--';
+        p1Clock.classList.remove('urgent');
+    }
+}
+
+function startTurnClockLoop() {
+    stopTimers();
+    clockInterval = setInterval(updateTurnClocks, 250);
+}
+
+function stopTimers() {
+    if (clockInterval) { clearInterval(clockInterval); clockInterval = null; }
+    if (reconnectInterval) { clearInterval(reconnectInterval); reconnectInterval = null; }
+}
+
+async function handleAnimationComplete(finalState) {
+    if (!session) return;
+    updateGameHud();
+
+    if (finalState.gameOver) {
+        if (session.kind !== 'online') {
+            await clearOfflineSave(session.kind === 'passplay' ? 'passplay' : 'ai');
+            await recordOfflineOutcome({
+                mode: session.kind === 'passplay' ? 'passplay' : 'ai',
+                difficulty: session.difficulty,
+                playerWon: finalState.winner === 1,
+            });
+        }
+        showGameOverDialog(finalState, lastEloSummary);
+        return;
+    }
+
+    if (session.kind === 'passplay' && settings.autoFlipPassPlay) {
+        activeBoard?.orientCameraForPlayer(finalState.currentPlayer === 1, false);
+    }
+
+    refreshLegalHighlights();
+
+    if (session.kind === 'offline-ai' && finalState.currentPlayer === 2) {
+        triggerOfflineAiTurn();
+    }
+}
+
+function showGameOverDialog(finalState, eloSummary = null) {
+    const dialog = document.getElementById('gameover-dialog');
+    const titleEl = document.getElementById('gameover-title');
+    const subEl = document.getElementById('gameover-subtitle');
+    const statsEl = document.getElementById('gameover-stats');
+    const eloBanner = document.getElementById('gameover-elo-banner');
+    const rematchBtn = document.getElementById('gameover-rematch-btn');
+
+    const p1Name = finalState.player1_name || session?.p1Name || 'Player 1';
+    const p2Name = finalState.player2_name || session?.p2Name || 'Player 2';
+    const p1Counts = countPlayerSeeds(finalState, 1);
+    const p2Counts = countPlayerSeeds(finalState, 2);
+
+    if (finalState.finishReason === 'draw' || finalState.winner == null) {
+        titleEl.textContent = 'Match drawn';
+        subEl.textContent = 'Both players agreed to a draw.';
+    } else if (session?.kind === 'passplay') {
+        const winnerName = finalState.winner === 1 ? p1Name : p2Name;
+        titleEl.textContent = `${winnerName} wins`;
+        subEl.textContent = 'Great local match.';
+    } else {
+        const isMyWin = finalState.winner === session?.myPlayerNum;
+        titleEl.textContent = isMyWin ? 'Victory' : 'Defeat';
+        const winnerName = finalState.winner === 1 ? p1Name : p2Name;
+        subEl.textContent = isMyWin
+            ? `You won against ${finalState.winner === 1 ? p2Name : p1Name}.`
+            : `${winnerName} won this match.`;
+    }
+
+    statsEl.replaceChildren(
+        el('div', { className: 'stat-tile' },
+            el('span', { textContent: p1Name }),
+            el('strong', { textContent: `${p1Counts.total} seeds` })
+        ),
+        el('div', { className: 'stat-tile' },
+            el('span', { textContent: p2Name }),
+            el('strong', { textContent: `${p2Counts.total} seeds` })
+        )
+    );
+
+    if (eloBanner) {
+        if (eloSummary && session?.kind === 'online' && authUser) {
+            let delta = null;
+            let nextElo = null;
+            if (eloSummary.isDraw) {
+                delta = session.myPlayerNum === 1 ? eloSummary.p1Delta : eloSummary.p2Delta;
+                nextElo = session.myPlayerNum === 1 ? eloSummary.p1After : eloSummary.p2After;
+            } else if (eloSummary.winnerId === authUser.baoProfileId) {
+                delta = eloSummary.winnerDelta;
+                nextElo = eloSummary.winnerAfter;
+            } else if (eloSummary.loserId === authUser.baoProfileId) {
+                delta = eloSummary.loserDelta;
+                nextElo = eloSummary.loserAfter;
+            }
+            if (delta !== null && nextElo !== null) {
+                authUser.elo = nextElo;
+                const sign = delta >= 0 ? '+' : '';
+                eloBanner.textContent = `Ranked ELO: ${nextElo} (${sign}${delta})`;
+                eloBanner.hidden = false;
+            } else {
+                eloBanner.hidden = true;
+            }
+        } else {
+            eloBanner.hidden = true;
+        }
+    }
+
+    if (rematchBtn) {
+        rematchBtn.disabled = false;
+        rematchBtn.textContent = session?.kind === 'online' ? 'Request rematch' : 'Play again';
+    }
+
+    openModal(dialog);
+}
+
+// =========================================================================
+// ONLINE AUTH, LOBBY & MULTIPLAYER
+// =========================================================================
+async function fetchAuthConfig() {
+    try {
+        const res = await apiFetch('/api/auth/config');
+        if (!res.ok) return;
+        googleAuthConfig = await res.json();
+        if (googleAuthConfig.googleSignInEnabled && googleAuthConfig.googleClientId && !isNativeApp()) {
+            loadGoogleGsiScript(googleAuthConfig.googleClientId);
+        }
+    } catch {
+        // Offline — fine
+    }
+}
+
+function loadGoogleGsiScript(clientId) {
+    if (document.getElementById('google-gsi-script')) return;
+    const script = document.createElement('script');
+    script.id = 'google-gsi-script';
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+        if (!window.google?.accounts?.id) return;
+        window.google.accounts.id.initialize({
+            client_id: clientId,
+            callback: async (response) => {
+                if (!response?.credential) return;
+                try {
+                    const res = await apiFetch('/api/auth/google', {
+                        method: 'POST',
+                        body: JSON.stringify({ idToken: response.credential }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        showToast(data.message || 'Google Sign-In failed.', 'error');
+                        return;
+                    }
+                    await completeSignIn(data.token, data.profile);
+                } catch {
+                    showToast('Could not complete Google Sign-In.', 'error');
+                }
+            },
+        });
+        const wrap = document.getElementById('google-signin-wrap');
+        const target = document.getElementById('google-signin-button');
+        if (wrap && target) {
+            wrap.hidden = false;
+            window.google.accounts.id.renderButton(target, {
+                theme: 'filled_black',
+                size: 'large',
+                width: 320,
+                text: 'continue_with',
+            });
+        }
+    };
+    document.head.appendChild(script);
+}
+
+async function completeSignIn(newToken, profileObj = null) {
+    token = newToken;
+    await saveToken(token);
+    const payload = parseJwt(token);
+    authUser = {
+        userId: payload.userId,
+        baoProfileId: payload.baoProfileId,
+        displayName: profileObj?.displayName || payload.displayName,
+        isGuest: Boolean(profileObj?.isGuest ?? payload.isGuest),
+        authProvider: profileObj?.authProvider || payload.authProvider || 'pin',
+        elo: profileObj?.elo ?? 1200,
+    };
+
+    connectSocketWithHandlers();
+    closeModal(document.getElementById('auth-dialog'));
+    refreshAccountUI();
+    refreshHomeHub();
+
+    if (pendingPostAuthAction) {
+        const fn = pendingPostAuthAction;
+        pendingPostAuthAction = null;
+        await fn();
+    } else {
+        await openOnlineLobby();
+    }
+}
+
+async function hydrateOnlineProfile() {
+    if (!token || !isOnline) return;
+    try {
+        const res = await apiFetch('/api/auth/me');
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+            await logoutUser(false);
+            return;
+        }
+        if (!res.ok) return;
+        const me = await res.json();
+        authUser = {
+            ...authUser,
+            displayName: me.displayName,
+            elo: me.elo,
+            isGuest: me.isGuest,
+            authProvider: me.authProvider,
+            username: me.username,
+            pvpRank: me.pvpRank,
+            pvpWins: me.pvpWins,
+            pvpLosses: me.pvpLosses,
+        };
+        refreshAccountUI();
+        refreshHomeHub();
+    } catch {
+        // Offline — keep cached token
+    }
+}
+
+function refreshAccountUI() {
+    const nameEl = document.getElementById('player-name');
+    const eloEl = document.getElementById('lobby-elo-pill');
+    const accBox = document.getElementById('settings-account-section');
+    const accSum = document.getElementById('settings-account-summary');
+
+    if (authUser) {
+        if (nameEl) nameEl.textContent = authUser.displayName;
+        if (eloEl) eloEl.textContent = `${authUser.elo ?? 1200} ELO`;
+        if (accBox) accBox.hidden = false;
+        if (accSum) {
+            accSum.textContent = `Signed in as ${authUser.displayName} (${authUser.elo ?? 1200} ELO${authUser.isGuest ? ' · Guest' : ''})`;
+        }
+    } else {
+        if (accBox) accBox.hidden = true;
+    }
+}
+
+async function logoutUser(notify = true) {
+    disconnectServer();
+    token = null;
+    authUser = null;
+    await saveToken(null);
+    refreshAccountUI();
+    await refreshHomeHub();
+    if (activeScreen === 'lobby-screen' || session?.kind === 'online') {
+        session = null;
+        showScreen('home-screen');
+    }
+    if (notify) showToast('Signed out of online account.', 'info');
+}
+
+function connectSocketWithHandlers() {
+    if (!token) return;
+    connectToServer(token, {
+        onConnect: () => {
+            updateNetworkUI(true);
+            if (activeScreen === 'lobby-screen') refreshLobbyData();
+        },
+        onDisconnect: () => {
+            // Keep UI calm; auto-reconnection is enabled
+        },
+        onLobbyUpdate: () => {
+            if (activeScreen === 'lobby-screen') refreshLobbyData();
+        },
+        onQueueStatus: ({ queued }) => {
+            isInQueue = Boolean(queued);
+            document.getElementById('queue-status-box').hidden = !isInQueue;
+            document.getElementById('quick-match-btn').hidden = isInQueue;
+        },
+        onMatchFound: async ({ gameId, opponentName }) => {
+            isInQueue = false;
+            document.getElementById('queue-status-box').hidden = true;
+            document.getElementById('quick-match-btn').hidden = false;
+            showToast(`Match found vs ${opponentName}!`, 'success');
+            await enterOnlineGame(gameId);
+        },
+        onOpponentJoined: ({ player2_name }) => {
+            hideWaitingRoom();
+            showToast(`${player2_name} joined the board!`, 'success');
+            audio.playTurnChime();
+        },
+        onGameStateUpdate: (data) => handleOnlineStateUpdate(data),
+        onGameOver: ({ finalState, eloSummary }) => {
+            lastEloSummary = eloSummary || null;
+            if (!session || session.kind !== 'online') return;
+            session.state = finalState;
+            document.getElementById('reconnect-banner').hidden = true;
+            document.getElementById('draw-offer-banner').hidden = true;
+            updateGameHud();
+            if (!activeBoard?.isAnimating) {
+                showGameOverDialog(finalState, lastEloSummary);
+            }
+        },
+        onRoomPresence: ({ player1Online, player2Online, reconnectingProfileId, graceDeadline }) => {
+            document.getElementById('player1-presence')?.classList.toggle('offline', !player1Online);
+            document.getElementById('player2-presence')?.classList.toggle('offline', !player2Online);
+            const banner = document.getElementById('reconnect-banner');
+            if (reconnectingProfileId && reconnectingProfileId !== authUser?.baoProfileId && graceDeadline) {
+                reconnectGraceDeadline = graceDeadline;
+                banner.hidden = false;
+                if (reconnectInterval) clearInterval(reconnectInterval);
+                const tick = () => {
+                    const sec = Math.max(0, Math.ceil((reconnectGraceDeadline - Date.now()) / 1000));
+                    document.getElementById('reconnect-banner-text').textContent = `Opponent reconnecting… ${sec}s`;
+                    if (sec <= 0) {
+                        clearInterval(reconnectInterval);
+                        reconnectInterval = null;
+                    }
+                };
+                tick();
+                reconnectInterval = setInterval(tick, 500);
+            } else if (player1Online && player2Online) {
+                if (reconnectInterval) { clearInterval(reconnectInterval); reconnectInterval = null; }
+                banner.hidden = true;
+            }
+        },
+        onDrawOffered: ({ fromName }) => {
+            document.getElementById('draw-offer-text').textContent = `${fromName} offered a draw`;
+            document.getElementById('draw-offer-banner').hidden = false;
+        },
+        onDrawDeclined: ({ byName }) => {
+            showToast(`${byName} declined the draw offer.`, 'info');
+        },
+        onRematchRequested: ({ fromName }) => {
+            showToast(`${fromName} wants a rematch!`, 'info');
+            const btn = document.getElementById('gameover-rematch-btn');
+            if (btn) btn.textContent = 'Accept rematch';
+        },
+        onRematchStarted: async ({ newGameId }) => {
+            closeModal(document.getElementById('gameover-dialog'));
+            showToast('Rematch started!', 'success');
+            await enterOnlineGame(newGameId);
+        },
+        onEmoteReceived: ({ fromName, text }) => {
+            const bubble = document.getElementById('emote-bubble');
+            if (!bubble) return;
+            bubble.textContent = `${fromName}: ${text}`;
+            bubble.hidden = false;
+            clearTimeout(bubble._hideTimer);
+            bubble._hideTimer = setTimeout(() => { bubble.hidden = true; }, 2800);
+        },
+        onError: (msg) => {
+            showToast(msg, 'error');
+            refreshLegalHighlights();
+        },
+    });
+}
+
+async function requireOnlineAuth(afterAuth) {
+    const connected = await isOnlineNow();
+    updateNetworkUI(connected);
+    if (!connected) {
+        showToast('You are offline. Play vs Computer or Pass & Play anytime!', 'info');
+        return false;
+    }
+    if (token && authUser) {
+        return true;
+    }
+    pendingPostAuthAction = afterAuth || null;
+    openModal(document.getElementById('auth-dialog'));
+    return false;
+}
+
+async function openOnlineLobby() {
+    if (!(await requireOnlineAuth(openOnlineLobby))) return;
+    showScreen('lobby-screen');
+    document.getElementById('online-variant-select').value = settings.variant;
+    updateLobbyInviteBanner();
+    await Promise.all([hydrateOnlineProfile(), refreshLobbyData()]);
+}
+
+function updateLobbyInviteBanner() {
+    const banner = document.getElementById('lobby-invite-banner');
+    const txt = document.getElementById('lobby-invite-text');
+    if (!banner) return;
+    banner.hidden = !pendingInviteCode;
+    if (pendingInviteCode && txt) {
+        const host = pendingInviteInfo?.hostName || 'A friend';
+        txt.textContent = `${host} invited you to match code ${pendingInviteCode}.`;
+    }
+}
+
+async function refreshLobbyData() {
+    await Promise.all([refreshOpenGames(), refreshActiveGames(), refreshRecentResults()]);
+}
+
+async function refreshOpenGames() {
+    const list = document.getElementById('open-games-list');
+    if (!list) return;
+    try {
+        const res = await apiFetch('/api/games');
+        if (!res.ok) return;
+        const games = await res.json();
+        list.replaceChildren();
+        if (!games.length) {
+            list.appendChild(el('li', { className: 'empty-state', textContent: 'No open tables right now. Start Quick Match or create one!' }));
+            return;
+        }
+        for (const g of games) {
+            const vLabel = g.variant === 'kiswahili' ? 'Kiswahili' : 'Classic';
+            const cLabel = g.timeControl === 'blitz30' ? '30s' : g.timeControl === 'rapid60' ? '60s' : 'Untimed';
+            const btn = el('button', {
+                type: 'button',
+                className: 'game-item',
+                onClick: () => joinOnlineTable(g.id),
+            },
+                el('div', { className: 'game-item-main' },
+                    el('span', { className: 'game-item-name', textContent: `${g.player1_name} (${g.player1_elo})` }),
+                    el('span', { className: 'game-item-sub', textContent: `${vLabel} · ${cLabel}` })
+                ),
+                el('span', { className: 'game-item-badge', textContent: 'Join' })
+            );
+            list.appendChild(el('li', {}, btn));
+        }
+    } catch {
+        // Silent
+    }
+}
+
+async function refreshActiveGames() {
+    const container = document.getElementById('active-games-container');
+    const list = document.getElementById('active-games-list');
+    if (!container || !list) return;
+    try {
+        const res = await apiFetch('/api/games/active');
+        if (!res.ok) return;
+        const games = await res.json();
+        list.replaceChildren();
+        container.hidden = games.length === 0;
+        for (const g of games) {
+            const vLabel = g.variant === 'kiswahili' ? 'Kiswahili' : 'Classic';
+            const badgeText = g.status === 'waiting' ? 'Waiting' : (g.isMyTurn ? 'Your turn' : 'Opponent turn');
+            const badgeCls = g.status === 'waiting' ? 'waiting' : (g.isMyTurn ? 'your-turn' : '');
+            const btn = el('button', {
+                type: 'button',
+                className: 'game-item',
+                onClick: () => enterOnlineGame(g.id),
+            },
+                el('div', { className: 'game-item-main' },
+                    el('span', { className: 'game-item-name', textContent: `vs ${g.opponentName}` }),
+                    el('span', { className: 'game-item-sub', textContent: `${vLabel}${g.inviteCode ? ` · Code ${g.inviteCode}` : ''}` })
+                ),
+                el('span', { className: `game-item-badge ${badgeCls}`, textContent: badgeText })
+            );
+            list.appendChild(el('li', {}, btn));
+        }
+    } catch {
+        // Silent
+    }
+}
+
+async function refreshRecentResults() {
+    const list = document.getElementById('game-results-list');
+    if (!list) return;
+    try {
+        const res = await apiFetch('/api/games/results');
+        if (!res.ok) return;
+        const results = await res.json();
+        list.replaceChildren();
+        if (!results.length) {
+            list.appendChild(el('li', { className: 'empty-state', textContent: 'No completed matches yet.' }));
+            return;
+        }
+        for (const r of results) {
+            const when = new Date(r.created_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+            const vLabel = r.variant === 'kiswahili' ? 'Kiswahili' : 'Classic';
+            const line = r.is_draw
+                ? `${r.winner_name} drew with ${r.loser_name}`
+                : `${r.winner_name} beat ${r.loser_name}`;
+            list.appendChild(
+                el('li', { className: 'result-item' },
+                    el('div', { className: 'result-winner', textContent: line }),
+                    el('div', { className: 'result-meta', textContent: `${vLabel}${r.is_vs_ai ? ' · vs AI' : ''}${r.winner_elo_delta ? ` · +${r.winner_elo_delta} ELO` : ''} · ${when}` })
+                )
+            );
+        }
+    } catch {
+        // Silent
+    }
+}
+
+async function createOnlineTable({ isPrivate = false }) {
+    const variant = document.getElementById('online-variant-select')?.value || settings.variant;
+    const timeControl = document.getElementById('online-clock-select')?.value || 'rapid60';
+    try {
+        const res = await apiFetch('/api/games', {
+            method: 'POST',
+            body: JSON.stringify({ isPrivate, vsAi: false, variant, timeControl, platform: getPlatformName() }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Could not create game.', 'error');
+            return;
+        }
+        await enterOnlineGame(data.id, { inviteCode: data.inviteCode, isPrivate: data.isPrivate, waiting: true });
+    } catch {
+        showToast('Network error while creating game.', 'error');
+    }
+}
+
+async function joinOnlineTable(gameId) {
+    try {
+        const res = await apiFetch(`/api/games/${gameId}/join`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Could not join game.', 'error');
+            refreshOpenGames();
+            return;
+        }
+        await enterOnlineGame(gameId);
+    } catch {
+        showToast('Network error while joining game.', 'error');
+    }
+}
+
+async function joinByInviteCode(code) {
+    const clean = String(code || '').toUpperCase().trim();
+    if (!clean) return;
+    if (!(await requireOnlineAuth(() => joinByInviteCode(clean)))) return;
+    try {
+        const res = await apiFetch(`/api/games/invite/${encodeURIComponent(clean)}`);
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Invite code expired or already used.', 'error');
+            return;
+        }
+        pendingInviteCode = null;
+        pendingInviteInfo = null;
+        updateLobbyInviteBanner();
+        await joinOnlineTable(data.id);
+    } catch {
+        showToast('Could not look up room code.', 'error');
+    }
+}
+
+async function enterOnlineGame(gameId, initialMeta = {}) {
+    lastEloSummary = null;
+    selectedPitForChoice = null;
+    hideDirectionPicker();
+
+    session = {
+        kind: 'online',
+        gameId,
+        variant: settings.variant,
+        state: null,
+        history: [],
+        myPlayerNum: 1,
+        inviteCode: initialMeta.inviteCode || null,
+        isPrivate: Boolean(initialMeta.isPrivate),
+    };
+
+    showScreen('game-screen');
+    setupGameControlsForSession();
+    await ensureActiveBoard();
+
+    if (initialMeta.waiting) {
+        showWaitingRoom(initialMeta.inviteCode, initialMeta.isPrivate);
+    } else {
+        hideWaitingRoom();
+    }
+
+    joinGameRoom(gameId);
+    startTurnClockLoop();
+}
+
+function handleOnlineStateUpdate(payload) {
+    if (!session || session.kind !== 'online') return;
+
+    const isAnimated = Boolean(payload?.moveSequence && payload?.finalState);
+    const nextState = isAnimated ? payload.finalState : payload;
+    if (!nextState?.board) return;
+    if (payload?.eloSummary) lastEloSummary = payload.eloSummary;
+
+    session.variant = normalizeVariant(nextState.variant);
+    session.myPlayerNum = nextState.player1_id === authUser?.baoProfileId ? 1 : 2;
+    session.inviteCode = nextState.inviteCode || session.inviteCode;
+    session.state = nextState;
+
+    if (nextState.status === 'waiting') {
+        showWaitingRoom(nextState.inviteCode, nextState.isPrivate);
+    } else {
+        hideWaitingRoom();
+    }
+
+    const viewP1 = session.myPlayerNum === 1;
+    if (isAnimated) {
+        activeBoard?.playMoveAnimation(payload.moveSequence, nextState, viewP1);
+    } else {
+        activeBoard?.orientCameraForPlayer(viewP1, !activeBoard.cameraOriented);
+        activeBoard?.renderGameState(nextState, viewP1);
+        updateGameHud();
+        refreshLegalHighlights();
+    }
+}
+
+function showWaitingRoom(inviteCode, isPrivate) {
+    const card = document.getElementById('waiting-room-card');
+    const badge = document.getElementById('waiting-room-badge');
+    const codeWrap = document.getElementById('waiting-room-code-wrap');
+    const codeEl = document.getElementById('waiting-room-code');
+    const subEl = document.getElementById('waiting-room-subtitle');
+    if (!card) return;
+
+    badge.textContent = isPrivate ? 'Private room' : 'Public table';
+    if (inviteCode) {
+        codeWrap.hidden = false;
+        codeEl.textContent = inviteCode;
+        subEl.textContent = 'Share this code or invite link so your friend can jump straight into your match.';
+    } else {
+        codeWrap.hidden = true;
+        subEl.textContent = 'Your table is live in the public lobby. Play begins automatically when someone joins.';
+    }
+    card.hidden = false;
+}
+
+function hideWaitingRoom() {
+    const card = document.getElementById('waiting-room-card');
+    if (card) card.hidden = true;
+}
+
+// =========================================================================
+// LEADERBOARD MODAL
+// =========================================================================
+async function openLeaderboardModal(page = 1) {
+    const dialog = document.getElementById('leaderboard-dialog');
+    openModal(dialog);
+    await loadLeaderboardPage(page);
+}
+
+async function loadLeaderboardPage(page) {
+    const tbody = document.getElementById('lb-dialog-body');
+    const myRankEl = document.getElementById('lb-my-rank');
+    const prevBtn = document.getElementById('lb-prev-btn');
+    const nextBtn = document.getElementById('lb-next-btn');
+    const infoEl = document.getElementById('lb-page-info');
+
+    tbody.replaceChildren(
+        el('tr', {}, el('td', { colSpan: 5, className: 'empty-state', textContent: 'Loading rankings…' }))
+    );
+
+    try {
+        const res = await apiFetch(`/api/games/leaderboard?mode=pvp&page=${page}`);
+        if (!res.ok) throw new Error('Offline');
+        const data = await res.json();
+
+        if (data.myRank) {
+            myRankEl.hidden = false;
+            myRankEl.textContent = `Your rank: #${data.myRank.rank} · ${data.myRank.elo} ELO (${data.myRank.pvpWins}W – ${data.myRank.pvpLosses}L)`;
+        } else {
+            myRankEl.hidden = true;
+        }
+
+        tbody.replaceChildren();
+        if (!data.profiles?.length) {
+            tbody.appendChild(el('tr', {}, el('td', { colSpan: 5, className: 'empty-state', textContent: 'No ranked PvP matches yet.' })));
+            return;
+        }
+        for (const p of data.profiles) {
+            const medal = p.rank === 1 ? '🥇' : p.rank === 2 ? '🥈' : p.rank === 3 ? '🥉' : String(p.rank);
+            tbody.appendChild(
+                el('tr', {},
+                    el('td', { className: 'num-col', textContent: medal }),
+                    el('td', { className: p.rank <= 3 ? 'top3-name' : '', textContent: p.displayName || p.username }),
+                    el('td', { className: 'num-col elo-cell', textContent: p.elo }),
+                    el('td', { className: 'num-col', textContent: `${p.wins} – ${p.losses}` }),
+                    el('td', { className: 'num-col', textContent: `${p.winRate}%` })
+                )
+            );
+        }
+        leaderboardPage = data.page;
+        infoEl.textContent = `Page ${data.page} of ${data.totalPages}`;
+        prevBtn.disabled = data.page <= 1;
+        nextBtn.disabled = data.page >= data.totalPages;
+    } catch {
+        tbody.replaceChildren(
+            el('tr', {}, el('td', { colSpan: 5, className: 'empty-state', textContent: 'Leaderboard requires an internet connection.' }))
+        );
+    }
+}
+
+// =========================================================================
+// SETTINGS SYNC
+// =========================================================================
+function syncSettingsDialogUI() {
+    document.getElementById('setting-render-mode').value = settings.renderMode;
+    document.getElementById('setting-quality').value = settings.graphicsQuality;
+    document.getElementById('setting-env').value = settings.environment;
+    document.getElementById('setting-speed').value = String(settings.animSpeed);
+    document.getElementById('setting-pit-counts').checked = settings.showPitCounts;
+    document.getElementById('setting-sound').checked = settings.soundEnabled;
+    document.getElementById('setting-haptics').checked = settings.hapticsEnabled;
+    document.getElementById('setting-autoflip').checked = settings.autoFlipPassPlay;
+    document.getElementById('toggle-sound-btn').textContent = settings.soundEnabled ? '🔊' : '🔇';
+    refreshAccountUI();
+}
+
+async function applySettingsChange(patch) {
+    const prevRenderMode = settings.renderMode;
+    settings = await saveSettings(patch);
+    audio.setEnabled(settings.soundEnabled);
+    setHapticsEnabled(settings.hapticsEnabled);
+    syncSettingsDialogUI();
+
+    if (activeScreen === 'game-screen' && session?.state) {
+        if (patch.renderMode && patch.renderMode !== prevRenderMode) {
+            const board = await ensureActiveBoard();
+            const viewP1 = session.kind === 'online'
+                ? session.myPlayerNum === 1
+                : (session.kind === 'passplay' && settings.autoFlipPassPlay ? session.state.currentPlayer === 1 : true);
+            board.orientCameraForPlayer(viewP1, true);
+            board.renderGameState(session.state, viewP1);
+            refreshLegalHighlights();
+        } else {
+            activeBoard?.setOptions(patch);
+        }
+    }
+}
+
+// =========================================================================
+// EVENT WIRING
+// =========================================================================
+function wireAllEvents() {
+    // Dialog close buttons
+    document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            closeModal(document.getElementById(btn.dataset.closeDialog));
+        });
+    });
+
+    // Variant selector on Home
+    document.querySelectorAll('[data-variant]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            settings = await saveSettings({ variant: btn.dataset.variant });
+            await refreshHomeHub();
+        });
+    });
+
+    // Difficulty chips on Home
+    document.querySelectorAll('.chip-btn[data-diff]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            settings = await saveSettings({ difficulty: btn.dataset.diff });
+            await refreshHomeHub();
+        });
+    });
+
+    // Offline launchers
+    document.getElementById('start-offline-ai-btn')?.addEventListener('click', () => {
+        audio.unlock();
+        startOfflineMatch({ kind: 'offline-ai' });
+    });
+    document.getElementById('resume-offline-ai-btn')?.addEventListener('click', async () => {
+        audio.unlock();
+        const saved = await loadOfflineSave('ai');
+        if (saved) startOfflineMatch({ kind: 'offline-ai', resumeSave: saved });
+    });
+    document.getElementById('start-passplay-btn')?.addEventListener('click', () => {
+        audio.unlock();
+        startOfflineMatch({ kind: 'passplay' });
+    });
+    document.getElementById('resume-passplay-btn')?.addEventListener('click', async () => {
+        audio.unlock();
+        const saved = await loadOfflineSave('passplay');
+        if (saved) startOfflineMatch({ kind: 'passplay', resumeSave: saved });
+    });
+
+    // Home navigation
+    document.getElementById('open-online-btn')?.addEventListener('click', () => openOnlineLobby());
+    document.getElementById('open-leaderboard-btn')?.addEventListener('click', () => openLeaderboardModal(1));
+    document.getElementById('lobby-leaderboard-btn')?.addEventListener('click', () => openLeaderboardModal(1));
+    document.getElementById('home-rules-btn')?.addEventListener('click', () => openModal(document.getElementById('rules-dialog')));
+    document.getElementById('game-rules-btn')?.addEventListener('click', () => openModal(document.getElementById('rules-dialog')));
+    document.getElementById('home-settings-btn')?.addEventListener('click', () => { syncSettingsDialogUI(); openModal(document.getElementById('settings-dialog')); });
+    document.getElementById('lobby-settings-btn')?.addEventListener('click', () => { syncSettingsDialogUI(); openModal(document.getElementById('settings-dialog')); });
+    document.getElementById('game-settings-btn')?.addEventListener('click', () => { syncSettingsDialogUI(); openModal(document.getElementById('settings-dialog')); });
+    document.getElementById('lobby-home-btn')?.addEventListener('click', async () => {
+        if (isInQueue) leaveMatchQueue();
+        showScreen('home-screen');
+        await refreshHomeHub();
+    });
+
+    // Home invite banner
+    document.getElementById('home-accept-invite-btn')?.addEventListener('click', () => {
+        if (pendingInviteCode) joinByInviteCode(pendingInviteCode);
+    });
+    document.getElementById('home-dismiss-invite-btn')?.addEventListener('click', () => {
+        pendingInviteCode = null;
+        pendingInviteInfo = null;
+        refreshHomeHub();
+    });
+    document.getElementById('lobby-join-invite-btn')?.addEventListener('click', () => {
+        if (pendingInviteCode) joinByInviteCode(pendingInviteCode);
+    });
+
+    // Rules modal tabs
+    document.getElementById('rules-tab-kiswahili')?.addEventListener('click', () => {
+        document.getElementById('rules-tab-kiswahili').classList.add('active');
+        document.getElementById('rules-tab-classic').classList.remove('active');
+        document.getElementById('rules-content-kiswahili').classList.remove('hidden');
+        document.getElementById('rules-content-classic').classList.add('hidden');
+    });
+    document.getElementById('rules-tab-classic')?.addEventListener('click', () => {
+        document.getElementById('rules-tab-classic').classList.add('active');
+        document.getElementById('rules-tab-kiswahili').classList.remove('active');
+        document.getElementById('rules-content-classic').classList.remove('hidden');
+        document.getElementById('rules-content-kiswahili').classList.add('hidden');
+    });
+
+    // Auth modal tabs & forms
+    document.getElementById('tab-login')?.addEventListener('click', () => switchAuthTab('login'));
+    document.getElementById('tab-register')?.addEventListener('click', () => switchAuthTab('register'));
+
+    document.getElementById('guest-signin-btn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('guest-signin-btn');
+        btn.disabled = true;
+        try {
+            const res = await apiFetch('/api/auth/guest', { method: 'POST', body: JSON.stringify({}) });
+            const data = await res.json();
+            if (!res.ok) { showToast(data.message || 'Could not start guest session.', 'error'); return; }
+            await completeSignIn(data.token, data.profile);
+        } catch {
+            showToast('Network error. Try again.', 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    document.getElementById('login-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('login-username').value.trim();
+        const pin = document.getElementById('login-pin').value.trim();
+        const errEl = document.getElementById('login-error');
+        const btn = document.getElementById('login-btn');
+        errEl.textContent = '';
+        btn.disabled = true;
+        try {
+            const res = await apiFetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, pin }) });
+            const data = await res.json();
+            if (!res.ok) { errEl.textContent = data.message || 'Login failed.'; return; }
+            await completeSignIn(data.token, data.profile);
+        } catch {
+            errEl.textContent = 'Network error. Please try again.';
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    document.getElementById('register-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('reg-username').value.trim();
+        const pin = document.getElementById('reg-pin').value.trim();
+        const displayName = document.getElementById('reg-displayname').value.trim();
+        const errEl = document.getElementById('register-error');
+        const btn = document.getElementById('register-btn');
+        errEl.textContent = '';
+        if (!/^\d{4,8}$/.test(pin)) { errEl.textContent = 'PIN must be 4–8 digits.'; return; }
+        btn.disabled = true;
+        try {
+            const res = await apiFetch('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, pin, displayName }) });
+            const data = await res.json();
+            if (!res.ok) { errEl.textContent = data.message || 'Registration failed.'; return; }
+            await completeSignIn(data.token, data.profile);
+        } catch {
+            errEl.textContent = 'Network error. Please try again.';
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    const populateSuggestion = async () => {
+        const box = document.getElementById('generate-box');
+        box.hidden = false;
+        const res = await apiFetch('/api/auth/generate');
+        if (!res.ok) return;
+        const { username, pin } = await res.json();
+        document.getElementById('gen-username').textContent = username;
+        document.getElementById('gen-pin').textContent = pin;
+    };
+    document.getElementById('gen-suggest-btn')?.addEventListener('click', populateSuggestion);
+    document.getElementById('gen-refresh-btn')?.addEventListener('click', populateSuggestion);
+    document.getElementById('gen-use-btn')?.addEventListener('click', () => {
+        document.getElementById('reg-username').value = document.getElementById('gen-username').textContent;
+        document.getElementById('reg-pin').value = document.getElementById('gen-pin').textContent;
+        document.getElementById('generate-box').hidden = true;
+    });
+
+    // Lobby actions
+    document.getElementById('quick-match-btn')?.addEventListener('click', () => {
+        const variant = document.getElementById('online-variant-select').value;
+        const timeControl = document.getElementById('online-clock-select').value;
+        joinMatchQueue({ variant, timeControl });
+    });
+    document.getElementById('cancel-queue-btn')?.addEventListener('click', () => leaveMatchQueue());
+    document.getElementById('create-public-btn')?.addEventListener('click', () => createOnlineTable({ isPrivate: false }));
+    document.getElementById('create-private-btn')?.addEventListener('click', () => createOnlineTable({ isPrivate: true }));
+    document.getElementById('refresh-lobby-btn')?.addEventListener('click', () => refreshLobbyData());
+    document.getElementById('join-code-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = document.getElementById('join-code-input');
+        const code = input.value.trim();
+        if (code) {
+            input.value = '';
+            joinByInviteCode(code);
+        }
+    });
+
+    // Waiting Room Share / Copy / Cancel
+    document.getElementById('share-invite-btn')?.addEventListener('click', async () => {
+        if (!session?.inviteCode) return;
+        const url = `${getPublicWebBase()}/invite/${session.inviteCode}`;
+        const result = await shareInvite({
+            title: 'Play Bao with me',
+            text: `Join my Bao game with code ${session.inviteCode}`,
+            url,
+        });
+        if (result === 'copied') showToast('Invite link copied to clipboard.', 'success');
+    });
+    document.getElementById('copy-invite-btn')?.addEventListener('click', async () => {
+        const url = session?.inviteCode
+            ? `${getPublicWebBase()}/invite/${session.inviteCode}`
+            : getPublicWebBase();
+        try {
+            await navigator.clipboard.writeText(url);
+            showToast('Invite link copied.', 'success');
+        } catch {
+            showToast(`Room code: ${session?.inviteCode || 'Open lobby'}`, 'info');
+        }
+    });
+    document.getElementById('cancel-waiting-btn')?.addEventListener('click', async () => {
+        if (session?.gameId) {
+            await apiFetch(`/api/games/${session.gameId}`, { method: 'DELETE' }).catch(() => {});
+            leaveGameRoom(session.gameId);
+        }
+        hideWaitingRoom();
+        session = null;
+        await openOnlineLobby();
+    });
+
+    // In-Game HUD & Dock buttons
+    document.getElementById('back-to-lobby-btn')?.addEventListener('click', handleLeaveGameScreen);
+    document.getElementById('toggle-render-btn')?.addEventListener('click', () => {
+        applySettingsChange({ renderMode: settings.renderMode === '3d' ? '2d' : '3d' });
+    });
+    document.getElementById('toggle-sound-btn')?.addEventListener('click', () => {
+        applySettingsChange({ soundEnabled: !settings.soundEnabled });
+    });
+    document.getElementById('direction-cancel-btn')?.addEventListener('click', () => {
+        hideDirectionPicker();
+        selectedPitForChoice = null;
+        activeBoard?.setSelectedPit(null);
+    });
+
+    // Offline dock
+    document.getElementById('undo-btn')?.addEventListener('click', handleUndo);
+    document.getElementById('hint-btn')?.addEventListener('click', handleHint);
+    document.getElementById('flip-view-btn')?.addEventListener('click', () => {
+        if (!activeBoard) return;
+        const nextFlip = !(activeBoard.currentOrientationP1 ?? activeBoard.isPlayer1View ?? true);
+        activeBoard.orientCameraForPlayer(nextFlip, false);
+    });
+    const cycleScene = () => {
+        if (settings.renderMode !== '3d' || !scene3D) {
+            showToast('Switch to 3D board to change environments.', 'info');
+            return;
+        }
+        const nextEnv = scene3D.cycleEnvironment();
+        saveSettings({ environment: nextEnv }).then((s) => { settings = s; });
+        const labels = { zanzibar: 'Zanzibar Coast', serengeti: 'Serengeti Plains', kilwa: 'Kilwa Ruins' };
+        showToast(`Scene: ${labels[nextEnv] || nextEnv}`, 'info', 2000);
+    };
+    document.getElementById('switch-env-btn')?.addEventListener('click', cycleScene);
+    document.getElementById('switch-env-online-btn')?.addEventListener('click', cycleScene);
+
+    // Online dock
+    document.getElementById('emote-toggle-btn')?.addEventListener('click', () => {
+        const tray = document.getElementById('emote-tray');
+        tray.hidden = !tray.hidden;
+    });
+    document.querySelectorAll('.emote-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (session?.kind === 'online' && session.gameId) {
+                sendEmote(session.gameId, btn.dataset.emote);
+                document.getElementById('emote-tray').hidden = true;
+            }
+        });
+    });
+    document.getElementById('offer-draw-btn')?.addEventListener('click', () => {
+        if (session?.kind === 'online' && session.gameId) {
+            offerDraw(session.gameId);
+            showToast('Draw offer sent to opponent.', 'info');
+        }
+    });
+    document.getElementById('accept-draw-btn')?.addEventListener('click', () => {
+        document.getElementById('draw-offer-banner').hidden = true;
+        if (session?.gameId) respondDraw(session.gameId, true);
+    });
+    document.getElementById('decline-draw-btn')?.addEventListener('click', () => {
+        document.getElementById('draw-offer-banner').hidden = true;
+        if (session?.gameId) respondDraw(session.gameId, false);
+    });
+    document.getElementById('resign-btn')?.addEventListener('click', async () => {
+        if (!session?.gameId || session.state?.gameOver) return;
+        const ok = await confirmAction({
+            title: 'Resign match?',
+            body: 'Your opponent will win this match and your ranked ELO will update accordingly.',
+            confirmLabel: 'Resign match',
+            cancelLabel: 'Keep playing',
+            danger: true,
+        });
+        if (ok) resignGame(session.gameId);
+    });
+
+    // Game Over modal buttons
+    document.getElementById('gameover-rematch-btn')?.addEventListener('click', async () => {
+        if (!session) return;
+        if (session.kind === 'online') {
+            requestRematch(session.gameId);
+            const btn = document.getElementById('gameover-rematch-btn');
+            btn.disabled = true;
+            btn.textContent = 'Waiting for opponent…';
+        } else {
+            closeModal(document.getElementById('gameover-dialog'));
+            await startOfflineMatch({ kind: session.kind });
+        }
+    });
+    document.getElementById('gameover-exit-btn')?.addEventListener('click', async () => {
+        closeModal(document.getElementById('gameover-dialog'));
+        await leaveCurrentGame();
+    });
+
+    // Settings changes
+    document.getElementById('setting-render-mode')?.addEventListener('change', (e) => applySettingsChange({ renderMode: e.target.value }));
+    document.getElementById('setting-quality')?.addEventListener('change', (e) => applySettingsChange({ graphicsQuality: e.target.value }));
+    document.getElementById('setting-env')?.addEventListener('change', (e) => applySettingsChange({ environment: e.target.value }));
+    document.getElementById('setting-speed')?.addEventListener('change', (e) => applySettingsChange({ animSpeed: Number(e.target.value) }));
+    document.getElementById('setting-pit-counts')?.addEventListener('change', (e) => applySettingsChange({ showPitCounts: e.target.checked }));
+    document.getElementById('setting-sound')?.addEventListener('change', (e) => applySettingsChange({ soundEnabled: e.target.checked }));
+    document.getElementById('setting-haptics')?.addEventListener('change', (e) => applySettingsChange({ hapticsEnabled: e.target.checked }));
+    document.getElementById('setting-autoflip')?.addEventListener('change', (e) => applySettingsChange({ autoFlipPassPlay: e.target.checked }));
+
+    document.getElementById('logout-btn')?.addEventListener('click', async () => {
+        closeModal(document.getElementById('settings-dialog'));
+        await logoutUser(true);
+    });
+    document.getElementById('delete-account-btn')?.addEventListener('click', async () => {
+        closeModal(document.getElementById('settings-dialog'));
+        const ok = await confirmAction({
+            title: 'Delete online account?',
+            body: 'Your username, credentials, and profile link will be permanently deleted right away. Active online games will be forfeited. Local offline stats stay on your device.',
+            confirmLabel: 'Delete account',
+            cancelLabel: 'Keep account',
+            danger: true,
+        });
+        if (!ok) return;
+        try {
+            const res = await apiFetch('/api/auth/account', { method: 'DELETE' });
+            if (!res.ok) { showToast('Could not delete account.', 'error'); return; }
+            await logoutUser(false);
+            showToast('Your online account was permanently deleted.', 'success');
+        } catch {
+            showToast('Network error while deleting account.', 'error');
+        }
+    });
+
+    // Leaderboard pagination
+    document.getElementById('lb-prev-btn')?.addEventListener('click', () => loadLeaderboardPage(leaderboardPage - 1));
+    document.getElementById('lb-next-btn')?.addEventListener('click', () => loadLeaderboardPage(leaderboardPage + 1));
+}
+
+function switchAuthTab(tab) {
+    document.getElementById('login-form').classList.toggle('hidden', tab !== 'login');
+    document.getElementById('register-form').classList.toggle('hidden', tab !== 'register');
+    document.getElementById('tab-login').classList.toggle('active', tab === 'login');
+    document.getElementById('tab-register').classList.toggle('active', tab === 'register');
+    document.getElementById('login-error').textContent = '';
+    document.getElementById('register-error').textContent = '';
+}
+
+async function handleLeaveGameScreen() {
+    if (session?.kind === 'online' && session.state?.status === 'active' && !session.state.gameOver) {
+        const ok = await confirmAction({
+            title: 'Return to lobby?',
+            body: 'Your match will stay active and you can rejoin from Your Active Matches before the reconnect timer expires.',
+            confirmLabel: 'Return to lobby',
+            cancelLabel: 'Stay in match',
+        });
+        if (!ok) return;
+    }
+    await leaveCurrentGame();
+}
+
+async function leaveCurrentGame() {
+    const wasOnline = session?.kind === 'online';
+    if (wasOnline && session?.gameId) {
+        leaveGameRoom(session.gameId);
+    }
+    hideWaitingRoom();
+    hideDirectionPicker();
+    stopTimers();
+    session = null;
+    if (wasOnline && authUser) {
+        await openOnlineLobby();
+    } else {
+        showScreen('home-screen');
+        await refreshHomeHub();
+    }
+}
+
+function handleHardwareBack() {
+    const openDialog = document.querySelector('dialog[open]');
+    if (openDialog) {
+        closeModal(openDialog);
+        return true;
+    }
+    if (activeScreen === 'game-screen') {
+        handleLeaveGameScreen();
+        return true;
+    }
+    if (activeScreen === 'lobby-screen') {
+        if (isInQueue) leaveMatchQueue();
+        showScreen('home-screen');
+        refreshHomeHub();
+        return true;
+    }
+    return false;
+}
+
+// =========================================================================
+// BOOTSTRAP
+// =========================================================================
+async function init() {
+    settings = await loadSettings();
+    audio.setEnabled(settings.soundEnabled);
+    setHapticsEnabled(settings.hapticsEnabled);
+    syncSettingsDialogUI();
+    wireAllEvents();
+
+    // Update privacy/deletion links to point to live server when running inside Capacitor Android
+    if (isNativeApp()) {
+        const webBase = getPublicWebBase();
+        const priv = document.getElementById('privacy-link');
+        const del = document.getElementById('deletion-link');
+        if (priv) { priv.href = `${webBase}/privacy`; priv.target = '_blank'; priv.rel = 'noopener'; }
+        if (del) { del.href = `${webBase}/account-deletion`; del.target = '_blank'; del.rel = 'noopener'; }
+    }
+
+    // Register Service Worker on Web/PWA (not needed inside Capacitor local bundle)
+    if (!isNativeApp() && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    // Network status tracking
+    updateNetworkUI(await isOnlineNow());
+    watchNetwork((connected) => {
+        updateNetworkUI(connected);
+        if (connected && token && !session) {
+            hydrateOnlineProfile();
+        }
+    });
+
+    // Native Android lifecycle, back button & App Links
+    await initNativeBridge({
+        onBack: handleHardwareBack,
+        onInviteCode: (code) => {
+            pendingInviteCode = code;
+            fetchInvitePreview(code);
+        },
+        onPause: () => scene3D?.setPaused(true),
+        onResume: () => {
+            if (activeScreen === 'game-screen' && settings.renderMode === '3d') {
+                scene3D?.setPaused(false);
+            }
+        },
+    });
+
+    // Parse URL ?invite=CODE if opened from web link
+    const params = new URLSearchParams(window.location.search);
+    const urlInvite = params.get('invite');
+    if (urlInvite) {
+        pendingInviteCode = urlInvite.toUpperCase().trim();
+        window.history.replaceState({}, '', window.location.pathname);
+        fetchInvitePreview(pendingInviteCode);
+    }
+
+    // Restore saved online session non-blockingly (NEVER blocks offline home hub!)
+    const saved = await loadToken();
+    if (saved) {
+        const payload = parseJwt(saved);
+        if (payload && (!payload.exp || payload.exp * 1000 > Date.now())) {
+            token = saved;
+            authUser = {
+                userId: payload.userId,
+                baoProfileId: payload.baoProfileId,
+                displayName: payload.displayName,
+                isGuest: Boolean(payload.isGuest),
+                authProvider: payload.authProvider || 'pin',
+                elo: 1200,
+            };
+            if (isOnline) {
+                connectSocketWithHandlers();
+                hydrateOnlineProfile();
+            }
+        } else {
+            await saveToken(null);
+        }
+    }
+
+    if (isOnline) fetchAuthConfig();
+
+    showScreen('home-screen');
+    await refreshHomeHub();
+}
+
+async function fetchInvitePreview(code) {
+    try {
+        const res = await apiFetch(`/api/games/invite/${encodeURIComponent(code)}/preview`);
+        if (res.ok) {
+            pendingInviteInfo = await res.json();
+        }
+    } catch {
+        // Offline
+    }
+    await refreshHomeHub();
+    updateLobbyInviteBanner();
 }
 
 init();

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Bao</string>
+    <string name="title_activity_main">Bao</string>
+    <string name="package_name">com.mnembo.bao</string>
+    <string name="custom_url_scheme">com.mnembo.bao</string>
+</resources>

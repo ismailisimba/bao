@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Bao board game emblem">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2b170a"/>
+      <stop offset="100%" stop-color="#0d0805"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7c4a21"/>
+      <stop offset="100%" stop-color="#47260e"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2cb67"/>
+      <stop offset="100%" stop-color="#b5831d"/>
+    </linearGradient>
+    <radialGradient id="seed" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#f5e6d3"/>
+      <stop offset="55%" stop-color="#c99738"/>
+      <stop offset="100%" stop-color="#5c3a0f"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="44" y="128" width="424" height="256" rx="44" fill="url(#wood)" stroke="url(#gold)" stroke-width="10"/>
+  <line x1="72" y1="256" x2="440" y2="256" stroke="url(#gold)" stroke-width="4" stroke-opacity="0.55"/>
+  <!-- Top row carved pits -->
+  <g fill="#261307" stroke="#9e6d24" stroke-width="3">
+    <circle cx="116" cy="192" r="32"/>
+    <circle cx="208" cy="192" r="32"/>
+    <circle cx="304" cy="192" r="32"/>
+    <circle cx="396" cy="192" r="32"/>
+    <!-- Bottom row carved pits -->
+    <circle cx="116" cy="320" r="32"/>
+    <circle cx="208" cy="320" r="32"/>
+    <circle cx="304" cy="320" r="32"/>
+    <circle cx="396" cy="320" r="32"/>
+  </g>
+  <!-- Seeds (kete) nestled inside pits -->
+  <g fill="url(#seed)">
+    <circle cx="108" cy="186" r="11"/><circle cx="126" cy="198" r="11"/>
+    <circle cx="200" cy="184" r="11"/><circle cx="218" cy="188" r="11"/><circle cx="208" cy="204" r="11"/>
+    <circle cx="296" cy="190" r="11"/><circle cx="314" cy="196" r="11"/>
+    <circle cx="396" cy="192" r="11"/>
+    <circle cx="116" cy="320" r="11"/>
+    <circle cx="200" cy="316" r="11"/><circle cx="217" cy="326" r="11"/>
+    <circle cx="296" cy="312" r="11"/><circle cx="314" cy="316" r="11"/><circle cx="304" cy="331" r="11"/>
+    <circle cx="388" cy="315" r="11"/><circle cx="406" cy="326" r="11"/>
+  </g>
+  <text x="256" y="96" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="52" font-weight="800" letter-spacing="14" fill="url(#gold)">BAO</text>
+</svg>

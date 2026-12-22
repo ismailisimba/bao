@@ -1,0 +1,113 @@
+// Service Worker for Bao — Offline-First App Shell & Asset Cache.
+const CACHE_NAME = 'bao-cache-v2.0.0';
+
+const PRECACHE_URLS = [
+    '/',
+    '/index.html',
+    '/leaderboard.html',
+    '/privacy.html',
+    '/account-deletion.html',
+    '/style.css',
+    '/manifest.webmanifest',
+    '/icons/icon.svg',
+    '/shared/bao-engine.js',
+    '/shared/bao-ai.js',
+    '/shared/elo.js',
+    '/js/config.js',
+    '/js/main.js',
+    '/js/native.js',
+    '/js/audio.js',
+    '/js/ui-helpers.js',
+    '/js/offline-store.js',
+    '/js/socket-client.js',
+    '/js/gameObjects.js',
+    '/js/GameScene.js',
+    '/js/EnvironmentManager.js',
+    '/js/Board2D.js',
+    '/js/ai-worker.js',
+    '/vendor/three/three.module.js',
+    '/vendor/three/three.core.js',
+    '/vendor/three/addons/controls/OrbitControls.js',
+    '/vendor/three/addons/loaders/GLTFLoader.js',
+    '/vendor/three/addons/loaders/DRACOLoader.js',
+    '/vendor/three/addons/libs/draco/draco_decoder.wasm',
+    '/vendor/three/addons/libs/draco/draco_wasm_wrapper.js',
+    '/vendor/gsap/gsap.min.js',
+    '/vendor/socket.io/socket.io.min.js',
+    '/assets/bao_board.glb',
+    '/assets/seed.glb',
+    '/assets/wood_albedo.webp',
+    '/assets/wood_albedo.jpg',
+];
+
+self.addEventListener('install', (event) => {
+    event.waitUntil(
+        caches.open(CACHE_NAME).then(async (cache) => {
+            // Cache each asset individually so one missing optional file never fails install
+            await Promise.allSettled(
+                PRECACHE_URLS.map((url) =>
+                    fetch(url, { cache: 'reload' }).then((res) => {
+                        if (res.ok) return cache.put(url, res);
+                    })
+                )
+            );
+        }).then(() => self.skipWaiting())
+    );
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(
+        caches.keys().then((keys) =>
+            Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        ).then(() => self.clients.claim())
+    );
+});
+
+self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (req.method !== 'GET') return;
+
+    const url = new URL(req.url);
+    // Never intercept Socket.IO or cross-origin requests
+    if (url.origin !== self.location.origin) return;
+    if (url.pathname.startsWith('/socket.io')) return;
+
+    // Network-first for API requests, with clean offline JSON error
+    if (url.pathname.startsWith('/api/')) {
+        event.respondWith(
+            fetch(req).catch(() =>
+                new Response(
+                    JSON.stringify({ offline: true, message: 'You are currently offline.' }),
+                    { status: 503, headers: { 'Content-Type': 'application/json' } }
+                )
+            )
+        );
+        return;
+    }
+
+    // Cache-first with background refresh for static assets & app shell
+    event.respondWith(
+        caches.match(req).then((cached) => {
+            const networkFetch = fetch(req)
+                .then((res) => {
+                    if (res && res.ok) {
+                        const clone = res.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+                    }
+                    return res;
+                })
+                .catch(() => null);
+
+            if (cached) {
+                // Revalidate in background for HTML/JS/CSS
+                event.waitUntil(networkFetch);
+                return cached;
+            }
+            return networkFetch.then((res) => {
+                if (res) return res;
+                if (req.mode === 'navigate') return caches.match('/index.html');
+                return new Response('Offline', { status: 503 });
+            });
+        })
+    );
+});

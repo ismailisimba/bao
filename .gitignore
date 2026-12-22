@@ -1,13 +1,34 @@
 # Node dependencies
-server/node_modules
+node_modules/
+server/node_modules/
 
-# Environment variables file
+# Environment variables & secrets
+.env
 server/.env
+android/keystore.properties
+private/
+_scratch/
 
-public/assets
+# Generated build / vendor outputs (regenerated via npm run sync:vendor & build:mobile)
+public/vendor/
+dist-mobile/
 
-# macOS folder
+# Android build outputs
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+*.jks
+*.keystore
+
+# Keep slim production 3D assets tracked; ignore large legacy backups
+public/assets/*_old.*
+public/assets/*.hdr
+public/assets/*.pdf
+public/assets/*.PDF
+public/assets/*.log
+
+# OS / IDE
 .DS_Store
-
-.idea
-
+.idea/
+Thumbs.db

@@ -1,0 +1,31 @@
+{
+  "name": "Bao – East African Board Game",
+  "short_name": "Bao",
+  "description": "Play Bao la Kiswahili and Bao Classic offline against AI, Pass & Play, or online multiplayer.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d0805",
+  "theme_color": "#0d0805",
+  "categories": ["games", "board", "strategy"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

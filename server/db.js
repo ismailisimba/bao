@@ -1,15 +1,28 @@
-require('dotenv').config();
+require('dotenv').config({ path: require('node:path').join(__dirname, '.env') });
+const dns = require('node:dns');
 const mongoose = require('mongoose');
 
-const MONGODB_URI = process.env.MONGO_URI || process.env.MONGODB_URI;
-
-async function connectDB() {
+if (process.env.USE_PUBLIC_DNS_FOR_SRV === 'true') {
     try {
-        await mongoose.connect(MONGODB_URI);
+        dns.setServers(['8.8.8.8', '1.1.1.1']);
+    } catch {
+        // Non-fatal fallback
+    }
+}
+
+async function connectDB(uriOverride) {
+    const uri = uriOverride || process.env.MONGO_URI || process.env.MONGODB_URI;
+    if (!uri) {
+        throw new Error('MONGO_URI (or MONGODB_URI) environment variable is not set.');
+    }
+    try {
+        await mongoose.connect(uri, {
+            serverSelectionTimeoutMS: 10000,
+        });
         console.log('MongoDB connected successfully');
     } catch (error) {
-        console.error('MongoDB connection error:', error);
-        process.exit(1);
+        console.error('MongoDB connection error:', error.message);
+        throw error;
     }
 }
 
