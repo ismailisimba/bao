@@ -302,7 +302,7 @@ export default class GameScene {
     applySeedStyle(styleId, rebuildExisting = true) {
         this.options.seedStyle = styleId || 'classic';
         const colWidth = (this.boardDimensions.width || 320) / 8;
-        const targetSeedWidth = Math.max(10.8, Math.min(16.0, colWidth * 0.285));
+        const targetSeedWidth = Math.max(8.0, Math.min(12.2, colWidth * 0.22));
         this.activeSeedBlueprint = getSeedBlueprint(this.options.seedStyle, this.originalSeedMesh, targetSeedWidth);
         if (rebuildExisting && this.currentGameState && !this.isAnimating) {
             this._rebuildSeeds(this.currentGameState.board);
@@ -564,7 +564,7 @@ export default class GameScene {
     getSeedRestingPosition(pitIndex) {
         const pitWorldPosition = this.pitPositions[pitIndex];
         const colWidth = (this.boardDimensions.width || 320) / 8;
-        const tightRadius = Math.max(4.5, Math.min(colWidth * 0.22, this.seedDimensions.x * 1.45));
+        const tightRadius = Math.max(4.5, Math.min(colWidth * 0.23, this.seedDimensions.x * 1.45));
         const angle = Math.random() * Math.PI * 2;
         const radius = Math.sqrt(Math.random()) * tightRadius;
         const isSculpted = this.options.boardTheme === 'canoe' || this.options.boardTheme === 'kilwa_stone';

@@ -1,5 +1,5 @@
 // Service Worker for Bao — Offline-First App Shell & Asset Cache.
-const CACHE_NAME = 'bao-cache-v2.1.0';
+const CACHE_NAME = 'bao-cache-v2.1.1';
 
 const PRECACHE_URLS = [
     '/',

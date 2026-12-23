@@ -13,7 +13,7 @@
 | **Privacy Policy URL** | `https://bao.mnembo.com/privacy` |
 | **Account Deletion URL** | `https://bao.mnembo.com/account-deletion` |
 | **App Links Verification URL** | `https://bao.mnembo.com/.well-known/assetlinks.json` |
-| **Developer Support Email** | `support@mnembo.com` |
+| **Developer Support Email** | `admin@mnembo.com` |
 
 ---
 

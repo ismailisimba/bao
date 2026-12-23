@@ -263,7 +263,7 @@ function buildClassicTemplate(originalSeedMesh) {
             child.receiveShadow = true;
         }
     });
-    clone.scale.multiplyScalar(1.18);
+    clone.scale.multiplyScalar(0.96);
     return { kind: 'classic', mesh: clone, baseRadius: 1.0 };
 }
 
