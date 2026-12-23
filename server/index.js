@@ -287,7 +287,7 @@ function createServerApp() {
     app.get('/api/health', (_req, res) => {
         const state = mongoose.connection.readyState;
         if (state === 1) {
-            res.json({ status: 'ok', version: '2.0.0', message: 'Server and DB are running.' });
+            res.json({ status: 'ok', version: '2.1.0', message: 'Server and DB are running.' });
         } else {
             res.status(503).json({ status: 'error', message: 'Database not connected.', state });
         }

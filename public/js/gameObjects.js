@@ -1,47 +1,27 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { GLTFLoader } from '../vendor/three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from '../vendor/three/addons/loaders/DRACOLoader.js';
+import { getBoardPbrMaterial } from './boardThemes.js';
 
 export const interactivePits = [];
 export let interactiveBoardMesh = null;
 
 /**
- * Loads all 3D assets strictly from local bundled paths (works 100% offline on Web, PWA, and Capacitor Android).
+ * Loads the base Draco-compressed 3D board & seed GLBs strictly from local bundled paths
+ * (works 100% offline on Web, PWA, and Capacitor Android) and applies full CC0 Poly Haven PBR wood maps.
  */
-export async function loadGameAssets() {
+export async function loadGameAssets(initialBoardTheme = 'mahogany') {
     interactivePits.length = 0;
     interactiveBoardMesh = null;
 
     const loader = new GLTFLoader();
     const dracoLoader = new DRACOLoader();
-    // Strictly local WASM Draco decoder (synced via scripts/sync-vendor.js)
     dracoLoader.setDecoderPath('./vendor/three/addons/libs/draco/');
     loader.setDRACOLoader(dracoLoader);
 
-    const textureLoader = new THREE.TextureLoader();
-
-    // Prefer compressed 63 KB WebP wood texture with 136 KB JPG fallback
-    let woodAlbedo = null;
-    try {
-        woodAlbedo = await textureLoader.loadAsync('./assets/wood_albedo.webp');
-    } catch {
-        try {
-            woodAlbedo = await textureLoader.loadAsync('./assets/wood_albedo.jpg');
-        } catch {
-            woodAlbedo = null;
-        }
-    }
-    if (woodAlbedo) {
-        woodAlbedo.colorSpace = THREE.SRGBColorSpace;
-        woodAlbedo.anisotropy = 4;
-    }
-
-    const mainBoardMaterial = new THREE.MeshStandardMaterial({
-        map: woodAlbedo,
-        color: woodAlbedo ? 0xffffff : 0x7a4b25,
-        roughness: 0.68,
-        metalness: 0.06,
-    });
+    const mainBoardMaterial = await getBoardPbrMaterial(
+        initialBoardTheme === 'canoe' ? 'mahogany' : initialBoardTheme
+    );
 
     try {
         const [boardGltf, seedGltf] = await Promise.all([
@@ -79,7 +59,7 @@ export async function loadGameAssets() {
         seedMeshTemplate.castShadow = true;
 
         dracoLoader.dispose();
-        return { boardModel, seedMeshTemplate };
+        return { boardModel, seedMeshTemplate, interactiveBoardMesh };
     } catch (error) {
         console.error('Error loading 3D game assets, falling back to procedural geometry:', error);
         dracoLoader.dispose();
@@ -91,6 +71,6 @@ export async function loadGameAssets() {
             new THREE.SphereGeometry(4.5, 12, 12),
             new THREE.MeshStandardMaterial({ color: 0xc9a35f, roughness: 0.35 })
         );
-        return { boardModel: fallbackBoard, seedMeshTemplate: fallbackSeed };
+        return { boardModel: fallbackBoard, seedMeshTemplate: fallbackSeed, interactiveBoardMesh: fallbackBoard };
     }
 }

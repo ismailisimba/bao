@@ -27,8 +27,13 @@ export default class EnvironmentManager {
         this.dirLight.shadow.camera.bottom = -450;
         this.scene.add(this.dirLight);
 
-        this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.7);
+        this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.85);
         this.scene.add(this.hemiLight);
+
+        // Soft warm gallery fill light so carved pit interiors, cowries, and metallic inlays shine clearly
+        this.fillLight = new THREE.DirectionalLight(0xffe9c8, 0.72);
+        this.fillLight.position.set(-140, 260, 180);
+        this.scene.add(this.fillLight);
 
         const floorGeo = new THREE.PlaneGeometry(5000, 5000);
         this.floorMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.08 });

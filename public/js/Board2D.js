@@ -1,6 +1,6 @@
 // Lightweight, battery-friendly 2D carved-wood Bao Board Renderer.
-// Implements the exact same interface as GameScene.js so users can toggle 3D <-> 2D anytime
-// (and low-end / non-WebGL devices gracefully fall back to 2D).
+// Implements the exact same interface as GameScene.js, synced with Board Theme & Seed Style palettes,
+// and matching the slower, more readable animation cadence + tap-to-fast-forward.
 
 import { NYUMBA_PIT, LEFT_KICHWA, RIGHT_KICHWA } from '/shared/bao-engine.js';
 import { audio } from './audio.js';
@@ -14,14 +14,21 @@ export default class Board2D {
         this.options = {
             animSpeed: options.animSpeed || 1,
             showPitCounts: options.showPitCounts !== false,
+            boardTheme: options.boardTheme || 'mahogany',
+            seedStyle: options.seedStyle || 'classic',
         };
         this.currentGameState = null;
         this.isPlayer1View = true;
         this.isAnimating = false;
+        this._fastForward = false;
         this.legalPitMap = new Map();
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
+        this.telegraphPitIndex = null;
+        this.lastMoveFromPit = null;
+        this.lastMoveToPit = null;
         this.pitButtons = new Map();
+        this.boardFrame = null;
         this.onAnimationComplete = null;
         this.pendingState = null;
     }
@@ -31,20 +38,19 @@ export default class Board2D {
     }
 
     _rowOrder() {
-        // Visual top-to-bottom rows from the active viewer's seat
         if (this.isPlayer1View) {
             return [
-                [31, 30, 29, 28, 27, 26, 25, 24], // Top (Opponent outer)
-                [16, 17, 18, 19, 20, 21, 22, 23], // Opponent inner
-                [15, 14, 13, 12, 11, 10,  9,  8], // Your inner
-                [ 0,  1,  2,  3,  4,  5,  6,  7], // Bottom (Your outer)
+                [31, 30, 29, 28, 27, 26, 25, 24],
+                [16, 17, 18, 19, 20, 21, 22, 23],
+                [15, 14, 13, 12, 11, 10,  9,  8],
+                [ 0,  1,  2,  3,  4,  5,  6,  7],
             ];
         }
         return [
-            [ 7,  6,  5,  4,  3,  2,  1,  0], // Top (P1 outer)
-            [ 8,  9, 10, 11, 12, 13, 14, 15], // P1 inner
-            [23, 22, 21, 20, 19, 18, 17, 16], // P2 inner
-            [24, 25, 26, 27, 28, 29, 30, 31], // Bottom (P2 outer)
+            [ 7,  6,  5,  4,  3,  2,  1,  0],
+            [ 8,  9, 10, 11, 12, 13, 14, 15],
+            [23, 22, 21, 20, 19, 18, 17, 16],
+            [24, 25, 26, 27, 28, 29, 30, 31],
         ];
     }
 
@@ -52,9 +58,21 @@ export default class Board2D {
         this.container.replaceChildren();
         this.pitButtons.clear();
 
-        const boardEl = el('div', { className: 'board-2d-frame', role: 'grid', 'aria-label': 'Bao board' });
-        const rows = this._rowOrder();
+        const boardEl = el('div', {
+            className: 'board-2d-frame',
+            role: 'grid',
+            'aria-label': 'Bao board',
+            dataset: {
+                boardTheme: this.options.boardTheme || 'mahogany',
+                seedStyle: this.options.seedStyle || 'classic',
+            },
+            onClick: () => {
+                if (this.isAnimating) this._fastForward = true;
+            },
+        });
+        this.boardFrame = boardEl;
 
+        const rows = this._rowOrder();
         rows.forEach((pitIndices, rIdx) => {
             if (rIdx === 2) {
                 boardEl.appendChild(el('div', { className: 'board-2d-divider', 'aria-hidden': 'true' }));
@@ -74,8 +92,12 @@ export default class Board2D {
                     className: 'pit-2d',
                     dataset: { pit: pitIndex },
                     'aria-label': `Pit ${pitIndex}`,
-                    onClick: () => {
-                        if (this.isAnimating) return;
+                    onClick: (e) => {
+                        if (this.isAnimating) {
+                            this._fastForward = true;
+                            e.stopPropagation();
+                            return;
+                        }
                         audio.unlock();
                         this.onPitClickCallback?.(pitIndex);
                     },
@@ -93,12 +115,14 @@ export default class Board2D {
 
     setOptions(patch) {
         Object.assign(this.options, patch);
+        if (this.boardFrame) {
+            this.boardFrame.dataset.boardTheme = this.options.boardTheme || 'mahogany';
+            this.boardFrame.dataset.seedStyle = this.options.seedStyle || 'classic';
+        }
         this._paintState();
     }
 
-    setPaused() {
-        // 2D board uses no animation loop when idle
-    }
+    setPaused() {}
 
     orientCameraForPlayer(isPlayer1) {
         const next = Boolean(isPlayer1);
@@ -126,6 +150,11 @@ export default class Board2D {
 
     setHintPit(pitIndex) {
         this.hintPitIndex = pitIndex;
+        this._paintHighlights();
+    }
+
+    telegraphPit(pitIndex) {
+        this.telegraphPitIndex = pitIndex;
         this._paintHighlights();
     }
 
@@ -164,12 +193,11 @@ export default class Board2D {
             refs.btn.classList.toggle('is-empty', count === 0);
             refs.btn.setAttribute('aria-label', `Pit ${i}, ${count} seed${count === 1 ? '' : 's'}${isNyumba ? ', Nyumba' : ''}`);
 
-            // Render up to 12 tactile kete seed dots neatly inside the pit
             const dotCount = Math.min(count, 12);
             if (refs.dotsWrap.childElementCount !== dotCount) {
                 refs.dotsWrap.replaceChildren();
                 for (let d = 0; d < dotCount; d++) {
-                    refs.dotsWrap.appendChild(el('span', { className: 'seed-dot' }));
+                    refs.dotsWrap.appendChild(el('span', { className: `seed-dot seed-v${d % 3}` }));
                 }
             }
         }
@@ -185,6 +213,8 @@ export default class Board2D {
             refs.btn.classList.toggle('is-capture', Boolean(legal?.isCapture));
             refs.btn.classList.toggle('is-selected', this.selectedPitIndex === i);
             refs.btn.classList.toggle('is-hint', this.hintPitIndex === i);
+            refs.btn.classList.toggle('is-telegraph', this.telegraphPitIndex === i);
+            refs.btn.classList.toggle('is-last-move', !legal && (i === this.lastMoveFromPit || i === this.lastMoveToPit));
         }
     }
 
@@ -194,14 +224,34 @@ export default class Board2D {
             return;
         }
         this.isAnimating = true;
+        this._fastForward = false;
+        this.telegraphPitIndex = null;
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
+
+        const firstStep = sequence[0];
+        this.lastMoveFromPit = firstStep?.fromPit ?? firstStep?.toPit ?? null;
+        const lastSow = [...sequence].reverse().find((s) => s.action === 'sow' || s.action === 'plant');
+        this.lastMoveToPit = lastSow?.toPit ?? null;
         this._paintHighlights();
 
         const simBoard = this.currentGameState?.board ? [...this.currentGameState.board] : [...finalState.board];
-        const sowCount = sequence.filter((s) => s.action === 'sow').length;
-        const speed = (this.options.animSpeed || 1) * (sowCount > 14 ? 1.7 : sowCount > 8 ? 1.25 : 1.0);
-        const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(35, Math.round(ms / speed))));
+        let rawMs = 0;
+        for (const s of sequence) {
+            if (s.action === 'plant' || s.action === 'lift' || s.action === 'relay') rawMs += 300;
+            else if (s.action === 'capture') rawMs += 480;
+            else if (s.action === 'sow') rawMs += 260;
+        }
+        const userSpeed = this.options.animSpeed || 1;
+        const maxTurnMs = 9500 / userSpeed;
+        const baseSpeed = (rawMs / userSpeed > maxTurnMs)
+            ? (rawMs / maxTurnMs)
+            : userSpeed;
+
+        const wait = (ms) => {
+            const effSpeed = this._fastForward ? baseSpeed * 2.5 : baseSpeed;
+            return new Promise((r) => setTimeout(r, Math.max(28, Math.round(ms / effSpeed))));
+        };
 
         let stepIdx = 0;
         for (const step of sequence) {
@@ -211,32 +261,33 @@ export default class Board2D {
                 audio.playSeedDrop(0);
                 hapticLight();
                 this._paintState(simBoard);
-                await wait(160);
+                await wait(300);
             } else if (step.action === 'lift' || step.action === 'relay') {
                 simBoard[step.fromPit] = Math.max(0, (simBoard[step.fromPit] || 0) - step.count);
                 this._pulsePit(step.fromPit, 'pulse-lift');
                 audio.playSeedLift();
                 this._paintState(simBoard);
-                await wait(140);
+                await wait(300);
             } else if (step.action === 'capture') {
                 simBoard[step.fromPit] = Math.max(0, (simBoard[step.fromPit] || 0) - step.count);
                 this._pulsePit(step.fromPit, 'pulse-capture');
                 audio.playCapture();
                 hapticMedium();
                 this._paintState(simBoard);
-                await wait(240);
+                await wait(480);
             } else if (step.action === 'sow') {
                 simBoard[step.toPit] = (simBoard[step.toPit] || 0) + 1;
                 this._pulsePit(step.toPit, 'pulse-sow');
                 audio.playSeedDrop(stepIdx++);
                 if (stepIdx % 2 === 0) hapticLight();
                 this._paintState(simBoard);
-                await wait(115);
+                await wait(260);
             }
         }
 
         this.currentGameState = finalState;
         this.isAnimating = false;
+        this._fastForward = false;
         this._paintState();
         if (finalState.gameOver) {
             audio.playVictory();
@@ -259,6 +310,6 @@ export default class Board2D {
         refs.btn.classList.remove('pulse-sow', 'pulse-lift', 'pulse-capture');
         void refs.btn.offsetWidth;
         refs.btn.classList.add(cls);
-        setTimeout(() => refs.btn.classList.remove(cls), 340);
+        setTimeout(() => refs.btn.classList.remove(cls), 360);
     }
 }

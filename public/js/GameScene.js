@@ -2,6 +2,13 @@ import * as THREE from '../vendor/three/three.module.js';
 import { OrbitControls } from '../vendor/three/addons/controls/OrbitControls.js';
 import EnvironmentManager from './EnvironmentManager.js';
 import { loadGameAssets } from './gameObjects.js';
+import {
+    BOARD_THEMES,
+    getBoardPbrMaterial,
+    buildBoardTrimOverlay,
+    buildSculptedCanoeBoard,
+} from './boardThemes.js';
+import { getSeedBlueprint, instantiateSeed } from './seedStyles.js';
 import { audio } from './audio.js';
 import { hapticLight, hapticMedium, hapticSuccess } from './native.js';
 import { NYUMBA_PIT } from '/shared/bao-engine.js';
@@ -14,6 +21,8 @@ export default class GameScene {
         this.onPitClickCallback = onPitClickCallback;
         this.options = {
             environment: options.environment || 'zanzibar',
+            boardTheme: options.boardTheme || 'mahogany',
+            seedStyle: options.seedStyle || 'classic',
             showPitCounts: options.showPitCounts !== false,
             animSpeed: options.animSpeed || 1,
             graphicsQuality: options.graphicsQuality || 'auto',
@@ -30,8 +39,15 @@ export default class GameScene {
         this.pointer = new THREE.Vector2();
         this.seedsGroup = new THREE.Group();
         this.ringsGroup = new THREE.Group();
+        this.boardThemeGroup = new THREE.Group();
         this.seedDimensions = new THREE.Vector3();
         this.boardDimensions = { width: 0, depth: 0, center: new THREE.Vector3() };
+
+        this.boardModel = null;
+        this.interactiveBoardMesh = null;
+        this.originalSeedMesh = null;
+        this.activeSeedBlueprint = null;
+        this.seedOrdinalCounter = 0;
 
         this.pitPositions = [];
         this.interactivePits = [];
@@ -44,19 +60,23 @@ export default class GameScene {
         this.isBoardXLonger = true;
 
         this.isAnimating = false;
+        this.activeTimeline = null;
         this.isPaused = false;
         this.initialized = false;
         this.cameraOriented = false;
         this.currentOrientationP1 = true;
         this.currentGameState = null;
-        this.legalPitMap = new Map(); // pitIndex -> { isCapture: boolean }
+        this.legalPitMap = new Map();
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
+        this.telegraphPitIndex = null;
+        this.lastMoveFromPit = null;
+        this.lastMoveToPit = null;
+        this.liveBoardCounts = null;
         this.pendingState = null;
         this.onAnimationComplete = null;
         this.rafId = null;
 
-        // Pointer drag detection (prevents accidental pit clicks while orbiting!)
         this._activePointers = new Set();
         this._downPos = null;
         this._wasMultiTouch = false;
@@ -115,17 +135,26 @@ export default class GameScene {
         this.envManager = new EnvironmentManager(this.scene, this.renderer, { isMobile: this.isMobile });
         this.envManager.setEnvironment(this.options.environment);
 
-        this._setLoadingProgress(55, 'Loading Bao board…');
-        const { boardModel, seedMeshTemplate } = await loadGameAssets();
+        this._setLoadingProgress(52, 'Loading carved Bao board…');
+        const { boardModel, seedMeshTemplate, interactiveBoardMesh } = await loadGameAssets(this.options.boardTheme);
+        this.boardModel = boardModel;
+        this.interactiveBoardMesh = interactiveBoardMesh;
+        this.originalSeedMesh = seedMeshTemplate;
         this.seedMeshTemplate = seedMeshTemplate;
-        new THREE.Box3().setFromObject(this.seedMeshTemplate).getSize(this.seedDimensions);
-        this.scene.add(boardModel);
+        new THREE.Box3().setFromObject(this.originalSeedMesh).getSize(this.seedDimensions);
+
+        this.scene.add(this.boardModel);
+        this.scene.add(this.boardThemeGroup);
         this.scene.add(this.seedsGroup);
         this.scene.add(this.ringsGroup);
 
-        this._setLoadingProgress(82, 'Aligning pits…');
-        this._createPitGeometry(boardModel);
+        this._setLoadingProgress(76, 'Crafting board inlays & seeds…');
+        this._createPitGeometry(this.boardModel);
         this._createPitBadgesOverlay();
+
+        // Apply chosen board theme & seed style right away
+        await this.applyBoardTheme(this.options.boardTheme);
+        this.applySeedStyle(this.options.seedStyle, false);
 
         window.addEventListener('resize', this._boundResize);
         this.renderer.domElement.addEventListener('pointerdown', this._boundPointerDown);
@@ -134,9 +163,11 @@ export default class GameScene {
         this.renderer.domElement.addEventListener('pointercancel', this._boundPointerCancel);
 
         this.initialized = true;
+        // Keep timeline true to real wall-clock time even on budget mobile GPUs or background tabs
+        window.gsap?.ticker?.lagSmoothing(0);
         this._setLoadingProgress(100, 'Ready');
         this._startLoop();
-        await new Promise((r) => setTimeout(r, 180));
+        await new Promise((r) => setTimeout(r, 150));
         this._hideLoadingOverlay();
     }
 
@@ -196,7 +227,7 @@ export default class GameScene {
             depthWrite: false,
         });
 
-        const ringGeometry = new THREE.RingGeometry(hitRadius * 0.72, hitRadius * 0.92, 28);
+        const ringGeometry = new THREE.RingGeometry(hitRadius * 0.74, hitRadius * 0.94, 28);
         const pitMeshesGroup = new THREE.Group();
 
         this.pitPositions.forEach((pos, index) => {
@@ -215,7 +246,7 @@ export default class GameScene {
                 depthWrite: false,
             });
             const ring = new THREE.Mesh(ringGeometry, ringMat);
-            ring.position.set(pos.x, pos.y + 0.5, pos.z);
+            ring.position.set(pos.x, pos.y + 0.85, pos.z);
             ring.rotation.x = -Math.PI / 2;
             ring.visible = false;
             this.ringsGroup.add(ring);
@@ -223,6 +254,59 @@ export default class GameScene {
         });
 
         this.scene.add(pitMeshesGroup);
+    }
+
+    _disposeGroupChildren(group) {
+        while (group.children.length > 0) {
+            const child = group.children[0];
+            group.remove(child);
+            child.traverse?.((obj) => {
+                if (obj.geometry) obj.geometry.dispose();
+            });
+        }
+    }
+
+    async applyBoardTheme(themeId) {
+        this.options.boardTheme = themeId || 'mahogany';
+        if (!this.boardModel || this.pitPositions.length === 0) return;
+
+        const meta = BOARD_THEMES.find((t) => t.id === this.options.boardTheme) || BOARD_THEMES[0];
+        this._disposeGroupChildren(this.boardThemeGroup);
+
+        if (meta.mode === 'sculpted') {
+            this.boardModel.visible = false;
+            const sculpted = await buildSculptedCanoeBoard({
+                themeId: meta.id,
+                pitPositions: this.pitPositions,
+                boardDimensions: this.boardDimensions,
+                isBoardXLonger: this.isBoardXLonger,
+            });
+            this.boardThemeGroup.add(sculpted);
+        } else {
+            this.boardModel.visible = true;
+            const mat = await getBoardPbrMaterial(meta.id);
+            if (this.interactiveBoardMesh) {
+                this.interactiveBoardMesh.material = mat;
+            }
+            const trim = buildBoardTrimOverlay({
+                themeId: meta.id,
+                pitPositions: this.pitPositions,
+                boardDimensions: this.boardDimensions,
+                isBoardXLonger: this.isBoardXLonger,
+                mode: 'glb',
+            });
+            this.boardThemeGroup.add(trim);
+        }
+    }
+
+    applySeedStyle(styleId, rebuildExisting = true) {
+        this.options.seedStyle = styleId || 'classic';
+        const colWidth = (this.boardDimensions.width || 320) / 8;
+        const targetSeedWidth = Math.max(10.8, Math.min(16.0, colWidth * 0.285));
+        this.activeSeedBlueprint = getSeedBlueprint(this.options.seedStyle, this.originalSeedMesh, targetSeedWidth);
+        if (rebuildExisting && this.currentGameState && !this.isAnimating) {
+            this._rebuildSeeds(this.currentGameState.board);
+        }
     }
 
     _createPitBadgesOverlay() {
@@ -268,9 +352,12 @@ export default class GameScene {
             }
             const sx = (proj.x * 0.5 + 0.5) * width;
             const sy = (-proj.y * 0.5 + 0.5) * height;
-            const count = this.currentGameState.board[i] ?? 0;
+            const count = this.liveBoardCounts
+                ? (this.liveBoardCounts[i] ?? 0)
+                : (this.currentGameState.board[i] ?? 0);
 
-            badge.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            // Float badge cleanly at the upper lip of each pit so the 3D seeds inside stay unobstructed
+            badge.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -140%)`;
             badge.style.opacity = '1';
 
             const isNyumba = isKiswahili && (
@@ -291,14 +378,20 @@ export default class GameScene {
     }
 
     _updatePitRings(pulseTime) {
-        const pulse = 0.55 + 0.35 * Math.sin(pulseTime * 0.0055);
-        const isKiswahili = this.currentGameState?.variant === 'kiswahili';
+        const pulse = 0.55 + 0.35 * Math.sin(pulseTime * 0.005);
+        const fastPulse = 0.65 + 0.35 * Math.sin(pulseTime * 0.014);
 
         for (let i = 0; i < 32; i++) {
             const ring = this.pitRings[i];
             if (!ring) continue;
 
-            if (this.selectedPitIndex === i) {
+            if (this.telegraphPitIndex === i) {
+                // Bright telegraph ring highlighting the pit the AI is about to lift
+                ring.visible = true;
+                ring.material.color.setHex(0xffe082);
+                ring.material.opacity = fastPulse;
+                ring.scale.setScalar(1.12);
+            } else if (this.selectedPitIndex === i) {
                 ring.visible = true;
                 ring.material.color.setHex(0xffffff);
                 ring.material.opacity = 0.95;
@@ -306,7 +399,7 @@ export default class GameScene {
             } else if (this.hintPitIndex === i) {
                 ring.visible = true;
                 ring.material.color.setHex(0x61afef);
-                ring.material.opacity = 0.65 + 0.3 * Math.sin(pulseTime * 0.01);
+                ring.material.opacity = fastPulse;
                 ring.scale.setScalar(1.06);
             } else if (this.legalPitMap.has(i) && !this.isAnimating) {
                 const info = this.legalPitMap.get(i);
@@ -314,15 +407,11 @@ export default class GameScene {
                 ring.material.color.setHex(info.isCapture ? 0x6ab04c : 0xd4a437);
                 ring.material.opacity = info.isCapture ? Math.min(0.95, pulse + 0.15) : pulse * 0.85;
                 ring.scale.setScalar(info.isCapture ? 1.04 : 1.0);
-            } else if (
-                isKiswahili &&
-                ((i === NYUMBA_PIT[1] && this.currentGameState?.nyumbaIntact?.[1]) ||
-                 (i === NYUMBA_PIT[2] && this.currentGameState?.nyumbaIntact?.[2]))
-            ) {
+            } else if (i === this.lastMoveToPit || i === this.lastMoveFromPit) {
                 ring.visible = true;
-                ring.material.color.setHex(0xe5c07b);
-                ring.material.opacity = 0.32;
-                ring.scale.setScalar(0.96);
+                ring.material.color.setHex(i === this.lastMoveToPit ? 0xf0a944 : 0xc4ad99);
+                ring.material.opacity = 0.42;
+                ring.scale.setScalar(0.98);
             } else {
                 ring.visible = false;
             }
@@ -333,6 +422,12 @@ export default class GameScene {
         Object.assign(this.options, patch);
         if (patch.environment && this.envManager) {
             this.envManager.setEnvironment(patch.environment);
+        }
+        if (patch.boardTheme) {
+            this.applyBoardTheme(patch.boardTheme);
+        }
+        if (patch.seedStyle) {
+            this.applySeedStyle(patch.seedStyle, true);
         }
         if (patch.graphicsQuality && this.renderer) {
             this._applyPixelRatio();
@@ -365,6 +460,13 @@ export default class GameScene {
         this.hintPitIndex = pitIndex;
     }
 
+    /**
+     * Highlights the pit the AI just picked right before lifting so the player always tracks its move.
+     */
+    telegraphPit(pitIndex) {
+        this.telegraphPitIndex = pitIndex;
+    }
+
     setPaused(paused) {
         this.isPaused = Boolean(paused);
         const overlay = document.getElementById('pit-count-overlay');
@@ -382,7 +484,6 @@ export default class GameScene {
         if (!this.camera || !this.controls || !this.initialized) return;
 
         const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-        // Pull camera back on portrait phones so all 8 columns fit cleanly!
         const portraitScale = aspect < 0.85 ? (0.95 / Math.max(0.42, aspect)) : (aspect < 1.15 ? 1.25 : 1.0);
         const baseDist = 200 * portraitScale;
         const camY = 355 * portraitScale;
@@ -426,7 +527,7 @@ export default class GameScene {
 
     renderGameState(gameState, isPlayer1View = true) {
         this.currentGameState = gameState;
-        if (!this.initialized || !this.seedMeshTemplate || this.pitPositions.length === 0) {
+        if (!this.initialized || !this.activeSeedBlueprint || this.pitPositions.length === 0) {
             setTimeout(() => this.renderGameState(gameState, isPlayer1View), 120);
             return;
         }
@@ -441,6 +542,7 @@ export default class GameScene {
     _rebuildSeeds(board) {
         this.seedsGroup.clear();
         this.seedMeshesByPit.forEach((pit) => { pit.length = 0; });
+        this.seedOrdinalCounter = 0;
 
         board.forEach((seedCount, pitIndex) => {
             for (let i = 0; i < seedCount; i++) {
@@ -452,33 +554,30 @@ export default class GameScene {
     }
 
     _spawnSeed(pitIndex) {
-        const seed = this.seedMeshTemplate.clone();
+        const enableShadows = this.options.graphicsQuality !== 'low';
+        const seed = instantiateSeed(this.activeSeedBlueprint, this.seedOrdinalCounter++, enableShadows);
         const pos = this.getSeedRestingPosition(pitIndex);
         seed.position.copy(pos);
-        seed.rotation.y = Math.random() * Math.PI * 2;
-        seed.traverse((child) => {
-            if (child.isMesh) {
-                child.castShadow = this.options.graphicsQuality !== 'low';
-                child.receiveShadow = true;
-            }
-        });
         return seed;
     }
 
     getSeedRestingPosition(pitIndex) {
         const pitWorldPosition = this.pitPositions[pitIndex];
-        const tightRadius = Math.max(4, this.seedDimensions.x * 1.45);
+        const colWidth = (this.boardDimensions.width || 320) / 8;
+        const tightRadius = Math.max(4.5, Math.min(colWidth * 0.22, this.seedDimensions.x * 1.45));
         const angle = Math.random() * Math.PI * 2;
         const radius = Math.sqrt(Math.random()) * tightRadius;
+        const isSculpted = this.options.boardTheme === 'canoe' || this.options.boardTheme === 'kilwa_stone';
+        const yDrop = isSculpted ? 4.8 : 1.6;
         return new THREE.Vector3(
             pitWorldPosition.x + Math.cos(angle) * radius,
-            pitWorldPosition.y - 3,
+            pitWorldPosition.y - yDrop,
             pitWorldPosition.z + Math.sin(angle) * radius
         );
     }
 
     playMoveAnimation(sequence, finalState, isPlayer1View = true) {
-        if (!this.initialized || !this.seedMeshTemplate || this.pitPositions.length === 0) {
+        if (!this.initialized || !this.activeSeedBlueprint || this.pitPositions.length === 0) {
             setTimeout(() => this.playMoveAnimation(sequence, finalState, isPlayer1View), 120);
             return;
         }
@@ -501,20 +600,44 @@ export default class GameScene {
         }
 
         this.isAnimating = true;
+        this.telegraphPitIndex = null;
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
 
-        // Speed scale: faster automatically on long sowing chains so turns feel crisp
-        const sowCount = sequence.filter((s) => s.action === 'sow').length;
-        const chainBoost = sowCount > 14 ? 1.65 : sowCount > 8 ? 1.25 : 1.0;
-        const speed = (this.options.animSpeed || 1) * chainBoost;
-        const dur = (base) => Math.max(0.045, base / speed);
+        // Track start & final landing pit for subtle post-move trail rings
+        const firstStep = sequence[0];
+        this.lastMoveFromPit = firstStep?.fromPit ?? firstStep?.toPit ?? null;
+        const lastSow = [...sequence].reverse().find((s) => s.action === 'sow' || s.action === 'plant');
+        this.lastMoveToPit = lastSow?.toPit ?? null;
+
+        // Live per-pit counts so badges update in real time as seeds lift & drop
+        this.liveBoardCounts = this.currentGameState?.board
+            ? [...this.currentGameState.board]
+            : [...finalState.board];
+
+        // Deliberate, readable cadence on normal turns (untouched up to ~11.5s),
+        // with a smooth adaptive time-budget cap so extreme 100+ seed Classic relays never stall!
+        let rawSeconds = 0;
+        for (const s of sequence) {
+            if (s.action === 'plant') rawSeconds += 0.44;
+            else if (s.action === 'lift' || s.action === 'relay') rawSeconds += 0.42;
+            else if (s.action === 'capture') rawSeconds += 0.66;
+            else if (s.action === 'sow') rawSeconds += 0.34;
+        }
+        const userSpeed = this.options.animSpeed || 1;
+        const maxTurnSec = 9.5 / userSpeed;
+        const speed = (rawSeconds / userSpeed > maxTurnSec)
+            ? (rawSeconds / maxTurnSec)
+            : userSpeed;
+        const dur = (base) => Math.max(0.018, base / speed);
 
         const seedsInHand = [];
         let sowCounter = 0;
 
         const tl = window.gsap.timeline({
             onComplete: () => {
+                this.activeTimeline = null;
+                this.liveBoardCounts = null;
                 this._syncBoardWithState(finalState);
                 this.isAnimating = false;
                 if (finalState.gameOver) {
@@ -532,6 +655,7 @@ export default class GameScene {
                 }
             },
         });
+        this.activeTimeline = tl;
 
         sequence.forEach((step, index) => {
             const label = `step_${index}`;
@@ -542,18 +666,20 @@ export default class GameScene {
                     // Authentic Bao la Kiswahili Namua: drop 1 fresh seed from hand reserve into toPit
                     const seed = this._spawnSeed(step.toPit);
                     const target = this.getSeedRestingPosition(step.toPit);
-                    seed.position.set(target.x, target.y + 52, target.z);
+                    seed.position.set(target.x, target.y + 56, target.z);
                     this.seedsGroup.add(seed);
                     this.seedMeshesByPit[step.toPit].push(seed);
                     tl.call(() => {
+                        if (this.liveBoardCounts) this.liveBoardCounts[step.toPit] = (this.liveBoardCounts[step.toPit] || 0) + 1;
                         audio.playSeedDrop(0);
                         hapticLight();
                     }, null, label);
                     tl.to(seed.position, {
                         y: target.y,
-                        duration: dur(0.24),
+                        duration: dur(0.36),
                         ease: 'bounce.out',
                     }, label);
+                    tl.to({}, { duration: dur(0.08) });
                     break;
                 }
                 case 'lift':
@@ -563,16 +689,23 @@ export default class GameScene {
                     const lifted = available.splice(0, countToLift);
                     seedsInHand.push(...lifted);
                     const pitCenter = this.pitPositions[step.fromPit];
-                    tl.call(() => audio.playSeedLift(), null, label);
+                    tl.call(() => {
+                        if (this.liveBoardCounts) {
+                            this.liveBoardCounts[step.fromPit] = Math.max(0, (this.liveBoardCounts[step.fromPit] || 0) - step.count);
+                        }
+                        audio.playSeedLift();
+                    }, null, label);
                     lifted.forEach((seed, i) => {
                         tl.to(seed.position, {
                             x: pitCenter.x,
-                            y: pitCenter.y + 36 + i * 0.4,
+                            y: pitCenter.y + 40 + i * 0.45,
                             z: pitCenter.z,
-                            duration: dur(0.24),
+                            duration: dur(0.34),
                             ease: 'power2.out',
                         }, label);
                     });
+                    // Brief readable beat so the eye sees the lifted handful before sowing begins
+                    tl.to({}, { duration: dur(0.08) });
                     break;
                 }
                 case 'capture': {
@@ -583,18 +716,33 @@ export default class GameScene {
                     const destPit = step.enterPit ?? step.toPit;
                     const destCenter = this.pitPositions[destPit];
                     tl.call(() => {
+                        if (this.liveBoardCounts) {
+                            this.liveBoardCounts[step.fromPit] = Math.max(0, (this.liveBoardCounts[step.fromPit] || 0) - step.count);
+                        }
                         audio.playCapture();
                         hapticMedium();
                     }, null, label);
                     captured.forEach((seed, i) => {
-                        tl.to(seed.position, {
-                            x: destCenter.x,
-                            y: destCenter.y + 42 + i * 0.4,
-                            z: destCenter.z,
-                            duration: dur(0.38),
+                        const startX = seed.position.x;
+                        const startY = seed.position.y;
+                        const startZ = seed.position.z;
+                        const endX = destCenter.x;
+                        const endY = destCenter.y + 44 + i * 0.45;
+                        const endZ = destCenter.z;
+                        const arc = { t: 0 };
+                        tl.to(arc, {
+                            t: 1,
+                            duration: dur(0.54),
                             ease: 'power2.inOut',
+                            onUpdate: () => {
+                                const u = arc.t;
+                                seed.position.x = startX + (endX - startX) * u;
+                                seed.position.z = startZ + (endZ - startZ) * u;
+                                seed.position.y = startY + (endY - startY) * u + 42 * 4 * u * (1 - u);
+                            },
                         }, label);
                     });
+                    tl.to({}, { duration: dur(0.12) });
                     break;
                 }
                 case 'sow': {
@@ -606,26 +754,53 @@ export default class GameScene {
                     const targetPos = this.getSeedRestingPosition(step.toPit);
                     this.seedMeshesByPit[step.toPit].push(seedToSow);
                     const stepIdx = sowCounter++;
-                    tl.to(seedToSow.position, {
-                        x: targetPos.x,
-                        y: targetPos.y + 18,
-                        z: targetPos.z,
-                        duration: dur(0.13),
-                        ease: 'power1.out',
+                    const arc = { t: 0 };
+                    let startPos = null;
+
+                    tl.to(arc, {
+                        t: 1,
+                        duration: dur(0.22),
+                        ease: 'power1.inOut',
+                        onStart: () => {
+                            startPos = {
+                                x: seedToSow.position.x,
+                                y: seedToSow.position.y,
+                                z: seedToSow.position.z,
+                            };
+                        },
+                        onUpdate: () => {
+                            if (!startPos) return;
+                            const u = arc.t;
+                            seedToSow.position.x = startPos.x + (targetPos.x - startPos.x) * u;
+                            seedToSow.position.z = startPos.z + (targetPos.z - startPos.z) * u;
+                            // Graceful curved arc landing slightly above target for the settle bounce
+                            const baseY = startPos.y + ((targetPos.y + 10) - startPos.y) * u;
+                            seedToSow.position.y = baseY + 22 * 4 * u * (1 - u);
+                        },
                     }, label)
                         .call(() => {
+                            if (this.liveBoardCounts) this.liveBoardCounts[step.toPit] = (this.liveBoardCounts[step.toPit] || 0) + 1;
                             audio.playSeedDrop(stepIdx);
                             if (stepIdx % 2 === 0) hapticLight();
                         })
                         .to(seedToSow.position, {
                             y: targetPos.y,
-                            duration: dur(0.1),
+                            duration: dur(0.12),
                             ease: 'bounce.out',
                         });
                     break;
                 }
             }
         });
+    }
+
+    /**
+     * Accelerates an in-progress marathon sowing animation when the player taps the canvas.
+     */
+    fastForwardAnimation() {
+        if (this.isAnimating && this.activeTimeline && this.activeTimeline.timeScale() < 2.2) {
+            this.activeTimeline.timeScale(2.4);
+        }
     }
 
     _syncBoardWithState(finalState) {
@@ -644,7 +819,6 @@ export default class GameScene {
         });
     }
 
-    // --- Unified Pointer Events with Orbit Drag Guard ---
     _pickClosestPit(clientX, clientY) {
         const rect = this.renderer.domElement.getBoundingClientRect();
         this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -684,7 +858,7 @@ export default class GameScene {
         if (this._downPos && this._downPos.pointerId === event.pointerId) {
             const dist = Math.hypot(event.clientX - this._downPos.x, event.clientY - this._downPos.y);
             if (dist > DRAG_THRESHOLD_PX) {
-                this._downPos = null; // User is orbiting the camera — suppress pit click!
+                this._downPos = null;
             }
         }
         if (event.pointerType === 'mouse' && !this.isAnimating) {
@@ -701,10 +875,16 @@ export default class GameScene {
             if (this._activePointers.size === 0) this._wasMultiTouch = false;
             return;
         }
-        if (!down || down.pointerId !== event.pointerId || this.isAnimating) return;
+        if (!down || down.pointerId !== event.pointerId) return;
 
         const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
         if (moved > DRAG_THRESHOLD_PX) return;
+
+        // Tapping while animating smoothly fast-forwards long relay chains!
+        if (this.isAnimating) {
+            this.fastForwardAnimation();
+            return;
+        }
 
         const pitIndex = this._pickClosestPit(event.clientX, event.clientY);
         if (pitIndex !== null && this.onPitClickCallback) {

@@ -137,7 +137,7 @@
             <span aria-hidden="true">·</span>
             <a href="account-deletion.html" id="deletion-link">Account deletion</a>
             <span aria-hidden="true">·</span>
-            <span id="app-version-label">v2.0</span>
+            <span id="app-version-label">v2.1</span>
         </footer>
     </div>
 </main>
@@ -291,6 +291,9 @@
 
     <!-- Floating Emote Bubble -->
     <div id="emote-bubble" class="emote-bubble" hidden aria-live="polite"></div>
+
+    <!-- Non-blocking Turn Handoff Pill -->
+    <div id="turn-banner-pill" class="turn-banner-pill" hidden aria-live="polite"></div>
 
     <!-- Reconnect Grace Countdown Banner -->
     <div id="reconnect-banner" class="reconnect-banner" hidden role="status">
@@ -462,6 +465,26 @@
             </select>
         </label>
         <label class="setting-row">
+            <span>Board design</span>
+            <select id="setting-board-theme">
+                <option value="mahogany">Zanzibar Royal Mahogany</option>
+                <option value="canoe">Swahili Carved Canoe</option>
+                <option value="ebony">Mpingo Ebony &amp; Gold</option>
+                <option value="teak">Lamu Teak &amp; Ivory</option>
+                <option value="kilwa_stone">Kilwa Coral Stone</option>
+            </select>
+        </label>
+        <label class="setting-row">
+            <span>Seed (kete) design</span>
+            <select id="setting-seed-style">
+                <option value="classic">Classic Polished</option>
+                <option value="cowrie">Zanzibar Cowrie Shells</option>
+                <option value="komwe">Authentic Komwe Seeds</option>
+                <option value="gemstones">Tanzanite &amp; Amber Gems</option>
+                <option value="brass">Ebony &amp; Brass Beads</option>
+            </select>
+        </label>
+        <label class="setting-row">
             <span>3D graphics quality</span>
             <select id="setting-quality">
                 <option value="auto">Balanced</option>
@@ -480,9 +503,10 @@
         <label class="setting-row">
             <span>Animation speed</span>
             <select id="setting-speed">
-                <option value="1">Normal (1×)</option>
-                <option value="1.5">Fast (1.5×)</option>
-                <option value="2">Turbo (2×)</option>
+                <option value="0.75">Relaxed (0.75×)</option>
+                <option value="1">Natural (1×)</option>
+                <option value="1.4">Brisk (1.4×)</option>
+                <option value="2">Fast (2×)</option>
             </select>
         </label>
         <label class="setting-toggle">

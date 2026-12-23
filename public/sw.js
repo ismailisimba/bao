@@ -1,5 +1,5 @@
 // Service Worker for Bao — Offline-First App Shell & Asset Cache.
-const CACHE_NAME = 'bao-cache-v2.0.0';
+const CACHE_NAME = 'bao-cache-v2.1.0';
 
 const PRECACHE_URLS = [
     '/',
@@ -21,6 +21,8 @@ const PRECACHE_URLS = [
     '/js/offline-store.js',
     '/js/socket-client.js',
     '/js/gameObjects.js',
+    '/js/boardThemes.js',
+    '/js/seedStyles.js',
     '/js/GameScene.js',
     '/js/EnvironmentManager.js',
     '/js/Board2D.js',
@@ -38,6 +40,18 @@ const PRECACHE_URLS = [
     '/assets/seed.glb',
     '/assets/wood_albedo.webp',
     '/assets/wood_albedo.jpg',
+    '/assets/pbr/mahogany/albedo.webp',
+    '/assets/pbr/mahogany/normal.webp',
+    '/assets/pbr/mahogany/roughness.webp',
+    '/assets/pbr/ebony/albedo.webp',
+    '/assets/pbr/ebony/normal.webp',
+    '/assets/pbr/ebony/roughness.webp',
+    '/assets/pbr/teak/albedo.webp',
+    '/assets/pbr/teak/normal.webp',
+    '/assets/pbr/teak/roughness.webp',
+    '/assets/pbr/coral/albedo.webp',
+    '/assets/pbr/coral/normal.webp',
+    '/assets/pbr/coral/roughness.webp',
 ];
 
 self.addEventListener('install', (event) => {

@@ -709,18 +709,18 @@ input:focus, select:focus {
     position: absolute;
     top: 0;
     left: 0;
-    min-width: 24px;
-    padding: 2px 6px;
+    min-width: 20px;
+    padding: 1px 5px;
     border-radius: 999px;
-    background: rgba(13, 8, 5, 0.82);
-    border: 1px solid rgba(246, 234, 217, 0.25);
+    background: rgba(13, 8, 5, 0.86);
+    border: 1px solid rgba(246, 234, 217, 0.28);
     color: var(--cream);
-    font-size: 0.74rem;
+    font-size: 0.68rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     text-align: center;
     line-height: 1.25;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
     will-change: transform;
 }
 .pit-count-badge.is-empty { opacity: 0.5 !important; color: var(--cream-dim); }
@@ -992,7 +992,75 @@ input:focus, select:focus {
     flex-shrink: 0;
 }
 
+/* Themeable 2D Board Wood & Stone Palettes (synced with 3D Board Themes) */
+.board-2d-frame[data-board-theme="canoe"] {
+    border-radius: 90px / 48px;
+    background: linear-gradient(160deg, #74411d 0%, #4b260d 55%, #321807 100%);
+    border-color: var(--gold);
+}
+.board-2d-frame[data-board-theme="ebony"] {
+    background: linear-gradient(160deg, #27211d 0%, #161210 60%, #0d0a09 100%);
+    border-color: var(--gold-strong);
+}
+.board-2d-frame[data-board-theme="teak"] {
+    background: linear-gradient(160deg, #a66232 0%, #7c421d 58%, #5b2e11 100%);
+    border-color: #efe2ca;
+}
+.board-2d-frame[data-board-theme="kilwa_stone"] {
+    border-radius: 80px / 44px;
+    background: linear-gradient(160deg, #7e7568 0%, #5e564b 55%, #464037 100%);
+    border-color: #c29947;
+}
+
+.board-2d-frame[data-seed-style="cowrie"] .seed-dot {
+    background: radial-gradient(circle at 32% 28%, #fbf5ea, #dfd0b4 62%, #8e6132 100%);
+    border-radius: 46% 54% 48% 52%;
+}
+.board-2d-frame[data-seed-style="komwe"] .seed-dot {
+    background: radial-gradient(circle at 35% 30%, #d4cfb8, #979176 62%, #4c4839 100%);
+}
+.board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v0 {
+    background: radial-gradient(circle at 30% 25%, #9cb2ff, #3b4fd4 58%, #1d266b 100%);
+}
+.board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v1 {
+    background: radial-gradient(circle at 30% 25%, #ffe6a1, #e39624 58%, #7a4508 100%);
+}
+.board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v2 {
+    background: radial-gradient(circle at 30% 25%, #9bf0c9, #208f60 58%, #0e4a2f 100%);
+}
+.board-2d-frame[data-seed-style="brass"] .seed-dot {
+    background: radial-gradient(circle at 35% 30%, #f5d678, #4d2f18 55%, #1e1108 100%);
+    box-shadow: 0 0 0 1px rgba(226, 179, 70, 0.7), 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.pit-2d.is-telegraph {
+    border-color: #ffe082;
+    box-shadow: 0 0 18px rgba(255, 224, 130, 0.85);
+    transform: scale(1.06);
+}
+.pit-2d.is-last-move {
+    border-color: rgba(240, 169, 68, 0.65);
+}
+
 /* Banners & Emote Bubble */
+.turn-banner-pill {
+    position: fixed;
+    top: calc(74px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 33;
+    padding: 6px 18px;
+    border-radius: 999px;
+    background: rgba(26, 15, 7, 0.94);
+    border: 1px solid var(--gold);
+    color: var(--gold-strong);
+    font-size: 0.86rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    box-shadow: var(--shadow);
+    pointer-events: none;
+}
+
 .emote-bubble {
     position: fixed;
     top: calc(74px + env(safe-area-inset-top, 0px));

@@ -208,10 +208,17 @@ async function ensureActiveBoard() {
             board2D = new Board2D(host2D, handlePitTap, {
                 animSpeed: settings.animSpeed,
                 showPitCounts: settings.showPitCounts,
+                boardTheme: settings.boardTheme,
+                seedStyle: settings.seedStyle,
             });
             await board2D.init();
         } else {
-            board2D.setOptions({ animSpeed: settings.animSpeed, showPitCounts: settings.showPitCounts });
+            board2D.setOptions({
+                animSpeed: settings.animSpeed,
+                showPitCounts: settings.showPitCounts,
+                boardTheme: settings.boardTheme,
+                seedStyle: settings.seedStyle,
+            });
         }
         board2D.onAnimationComplete = handleAnimationComplete;
         activeBoard = board2D;
@@ -231,6 +238,8 @@ async function ensureActiveBoard() {
             loading?.classList.remove('hidden');
             scene3D = new GameScene(canvas, handlePitTap, {
                 environment: settings.environment,
+                boardTheme: settings.boardTheme,
+                seedStyle: settings.seedStyle,
                 showPitCounts: settings.showPitCounts,
                 animSpeed: settings.animSpeed,
                 graphicsQuality: settings.graphicsQuality,
@@ -246,6 +255,8 @@ async function ensureActiveBoard() {
     } else {
         scene3D.setOptions({
             environment: settings.environment,
+            boardTheme: settings.boardTheme,
+            seedStyle: settings.seedStyle,
             showPitCounts: settings.showPitCounts,
             animSpeed: settings.animSpeed,
             graphicsQuality: settings.graphicsQuality,
@@ -413,6 +424,9 @@ async function executeOfflineMove(move) {
         if (session.history.length > 8) session.history.shift();
     }
 
+    const moverPlayer = session.state.currentPlayer;
+    const moverName = moverPlayer === 1 ? session.p1Name : session.p2Name;
+
     const res = makeMove(session.state, move);
     if (!res.ok) {
         audio.playInvalid();
@@ -430,6 +444,18 @@ async function executeOfflineMove(move) {
     activeBoard?.setSelectedPit(null);
     activeBoard?.setHintPit(null);
     activeBoard?.setLegalMoves([]);
+
+    const msgEl = document.getElementById('ui-message');
+    if (msgEl) {
+        const isLongChain = res.moveSequence.length > 14;
+        if (session.kind === 'offline-ai' && moverPlayer === 2) {
+            msgEl.textContent = isLongChain
+                ? `${moverName} is sowing… (tap board to speed up)`
+                : `${moverName} is playing…`;
+        } else if (isLongChain) {
+            msgEl.textContent = 'Sowing… (tap board to speed up)';
+        }
+    }
 
     const viewP1 = session.kind === 'passplay' && settings.autoFlipPassPlay
         ? session.state.currentPlayer === 1
@@ -452,10 +478,19 @@ async function triggerOfflineAiTurn() {
     if (!session || session.kind !== 'offline-ai' || session.state !== stateSnapshot || session.state.gameOver) return;
 
     const elapsed = Date.now() - startedAt;
-    if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
+    if (elapsed < 950) await new Promise((r) => setTimeout(r, 950 - elapsed));
     if (!session || session.state !== stateSnapshot) return;
 
     if (!move) return;
+
+    // Briefly telegraph the pit the AI chose so the player clearly sees where the move starts
+    activeBoard?.telegraphPit?.(move.pitIndex);
+    await new Promise((r) => setTimeout(r, 350));
+    if (!session || session.state !== stateSnapshot) {
+        activeBoard?.telegraphPit?.(null);
+        return;
+    }
+
     await executeOfflineMove(move);
 }
 
@@ -739,11 +774,26 @@ async function handleAnimationComplete(finalState) {
         activeBoard?.orientCameraForPlayer(finalState.currentPlayer === 1, false);
     }
 
+    showTurnBannerPill(finalState);
     refreshLegalHighlights();
 
     if (session.kind === 'offline-ai' && finalState.currentPlayer === 2) {
         triggerOfflineAiTurn();
     }
+}
+
+function showTurnBannerPill(finalState) {
+    const pill = document.getElementById('turn-banner-pill');
+    if (!pill || !session || finalState.gameOver) return;
+    const nextNum = finalState.currentPlayer;
+    const nextName = nextNum === 1
+        ? (finalState.player1_name || session.p1Name || 'Player 1')
+        : (finalState.player2_name || session.p2Name || 'Player 2');
+    const isMe = session.kind !== 'passplay' && nextNum === session.myPlayerNum;
+    pill.textContent = isMe ? 'Your turn' : `${nextName}'s turn`;
+    pill.hidden = false;
+    clearTimeout(pill._hideTimer);
+    pill._hideTimer = setTimeout(() => { pill.hidden = true; }, 750);
 }
 
 function showGameOverDialog(finalState, eloSummary = null) {
@@ -1402,6 +1452,8 @@ async function loadLeaderboardPage(page) {
 // =========================================================================
 function syncSettingsDialogUI() {
     document.getElementById('setting-render-mode').value = settings.renderMode;
+    document.getElementById('setting-board-theme').value = settings.boardTheme || 'mahogany';
+    document.getElementById('setting-seed-style').value = settings.seedStyle || 'classic';
     document.getElementById('setting-quality').value = settings.graphicsQuality;
     document.getElementById('setting-env').value = settings.environment;
     document.getElementById('setting-speed').value = String(settings.animSpeed);
@@ -1748,6 +1800,8 @@ function wireAllEvents() {
 
     // Settings changes
     document.getElementById('setting-render-mode')?.addEventListener('change', (e) => applySettingsChange({ renderMode: e.target.value }));
+    document.getElementById('setting-board-theme')?.addEventListener('change', (e) => applySettingsChange({ boardTheme: e.target.value }));
+    document.getElementById('setting-seed-style')?.addEventListener('change', (e) => applySettingsChange({ seedStyle: e.target.value }));
     document.getElementById('setting-quality')?.addEventListener('change', (e) => applySettingsChange({ graphicsQuality: e.target.value }));
     document.getElementById('setting-env')?.addEventListener('change', (e) => applySettingsChange({ environment: e.target.value }));
     document.getElementById('setting-speed')?.addEventListener('change', (e) => applySettingsChange({ animSpeed: Number(e.target.value) }));

@@ -1,6 +1,6 @@
 {
   "name": "bao-game",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Bao – The East African Board Game (Offline-first 3D/2D Web, PWA & Google Play Android)",
   "scripts": {

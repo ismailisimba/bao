@@ -12,6 +12,8 @@ const DEFAULT_SETTINGS = {
     variant: 'classic',       // 'classic' | 'kiswahili'
     difficulty: 'medium',     // 'easy' | 'medium' | 'hard' | 'master'
     renderMode: '3d',         // '3d' | '2d'
+    boardTheme: 'mahogany',   // 'mahogany' | 'canoe' | 'ebony' | 'teak' | 'kilwa_stone'
+    seedStyle: 'classic',     // 'classic' | 'cowrie' | 'komwe' | 'gemstones' | 'brass'
     graphicsQuality: 'auto',  // 'auto' | 'high' | 'low'
     environment: 'zanzibar',  // 'zanzibar' | 'serengeti' | 'kilwa'
     soundEnabled: true,
