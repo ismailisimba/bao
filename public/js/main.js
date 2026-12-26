@@ -1907,13 +1907,25 @@ async function init() {
     syncSettingsDialogUI();
     wireAllEvents();
 
-    // Update privacy/deletion links to point to live server when running inside Capacitor Android
+    // Update web-only guide/legal links to point to live server when running inside Capacitor Android
     if (isNativeApp()) {
         const webBase = getPublicWebBase();
-        const priv = document.getElementById('privacy-link');
-        const del = document.getElementById('deletion-link');
-        if (priv) { priv.href = `${webBase}/privacy`; priv.target = '_blank'; priv.rel = 'noopener'; }
-        if (del) { del.href = `${webBase}/account-deletion`; del.target = '_blank'; del.rel = 'noopener'; }
+        const externalLinks = [
+            ['privacy-link', '/privacy'],
+            ['deletion-link', '/account-deletion'],
+            ['how-to-play-link', '/how-to-play'],
+            ['kiswahili-guide-link', '/bao-la-kiswahili'],
+            ['sw-guide-link', '/sw'],
+            ['leaderboard-footer-link', '/leaderboard'],
+        ];
+        for (const [id, route] of externalLinks) {
+            const link = document.getElementById(id);
+            if (link) {
+                link.href = `${webBase}${route}`;
+                link.target = '_blank';
+                link.rel = 'noopener';
+            }
+        }
     }
 
     // Register Service Worker on Web/PWA (not needed inside Capacitor local bundle)
@@ -1945,13 +1957,23 @@ async function init() {
         },
     });
 
-    // Parse URL ?invite=CODE if opened from web link
+    // Parse URL ?invite=CODE and ?variant=kiswahili|classic if opened from web links or SEO guide CTAs
     const params = new URLSearchParams(window.location.search);
     const urlInvite = params.get('invite');
+    const urlVariant = params.get('variant');
+    let cleanUrl = false;
+    if (urlVariant === 'kiswahili' || urlVariant === 'classic') {
+        settings = await saveSettings({ variant: urlVariant });
+        syncSettingsDialogUI();
+        cleanUrl = true;
+    }
     if (urlInvite) {
         pendingInviteCode = urlInvite.toUpperCase().trim();
-        window.history.replaceState({}, '', window.location.pathname);
+        cleanUrl = true;
         fetchInvitePreview(pendingInviteCode);
+    }
+    if (cleanUrl) {
+        window.history.replaceState({}, '', window.location.pathname);
     }
 
     // Restore saved online session non-blockingly (NEVER blocks offline home hub!)

@@ -3,22 +3,82 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Bao – Global Leaderboard</title>
-    <meta name="description" content="Global ELO leaderboard for Bao la Kiswahili and Bao Classic.">
-    <link rel="stylesheet" href="style.css">
+    <meta name="theme-color" content="#0d0805">
+    <title>Bao Global Leaderboard – Online Ranked PvP ELO Standings</title>
+    <meta name="description" content="Live global ELO leaderboard for online Bao la Kiswahili and Bao Classic players. See top-ranked players, win rates, and join ranked PvP matches free.">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://bao.mnembo.com/leaderboard">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Bao – East African Board Game">
+    <meta property="og:title" content="Bao Global Leaderboard – Online Ranked ELO Standings">
+    <meta property="og:description" content="Top online Bao la Kiswahili and Bao Classic players ranked by PvP ELO rating.">
+    <meta property="og:url" content="https://bao.mnembo.com/leaderboard">
+    <meta property="og:image" content="https://bao.mnembo.com/images/og-bao-game.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Bao Global Leaderboard – Online ELO Rankings">
+    <meta name="twitter:description" content="Live ranked PvP standings for East Africa's classic strategy board game.">
+    <meta name="twitter:image" content="https://bao.mnembo.com/images/og-bao-game.jpg">
+
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+    <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192.png">
+    <link rel="stylesheet" href="/style.css">
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Play Bao",
+              "item": "https://bao.mnembo.com/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Global Leaderboard",
+              "item": "https://bao.mnembo.com/leaderboard"
+            }
+          ]
+        },
+        {
+          "@type": "WebPage",
+          "name": "Bao Global Leaderboard – Online Ranked PvP ELO Standings",
+          "url": "https://bao.mnembo.com/leaderboard",
+          "description": "Live global ELO leaderboard for online Bao la Kiswahili and Bao Classic players."
+        }
+      ]
+    }
+    </script>
 </head>
 <body class="doc-page">
     <header class="app-bar">
         <a class="brand-lockup doc-brand" href="/">
-            <img src="icons/icon.svg" alt="" width="32" height="32" class="brand-icon">
+            <img src="/icons/icon.svg" alt="" width="32" height="32" class="brand-icon">
             <span class="brand-title">BAO</span>
         </a>
-        <a class="btn btn-ghost btn-sm" href="/">← Back to game</a>
+        <a class="btn btn-primary btn-sm" href="/">← Play Bao</a>
     </header>
 
     <main class="doc-container lb-standalone">
-        <h1>Global Leaderboard</h1>
-        <p class="doc-meta">Top online Bao players ranked by PvP ELO rating.</p>
+        <nav aria-label="Breadcrumbs" class="breadcrumb">
+            <ol>
+                <li><a href="/">Play Bao</a></li>
+                <li><a href="/leaderboard" aria-current="page">Global Leaderboard</a></li>
+            </ol>
+        </nav>
+
+        <h1>Global Bao ELO Leaderboard</h1>
+        <p class="doc-meta">Top online Bao la Kiswahili and Bao Classic players ranked by live PvP ELO rating. Every player starts at 1200 ELO and earns rating points through Quick Match and public or private online games.</p>
 
         <div class="lb-table-wrap" role="region" aria-label="Global player rankings" tabindex="0">
             <table class="lb-table">
@@ -43,8 +103,16 @@
             <span id="page-info" class="micro-stat">Page 1</span>
             <button type="button" class="btn btn-ghost btn-sm" id="next-btn" disabled>Next →</button>
         </div>
+
+        <footer class="doc-footer">
+            <a href="/">Play Bao Online</a>
+            <a href="/how-to-play">How to Play Bao</a>
+            <a href="/bao-la-kiswahili">Bao la Kiswahili</a>
+            <a href="/sw" lang="sw">Kiswahili</a>
+            <a href="/privacy">Privacy Policy</a>
+        </footer>
     </main>
 
-    <script type="module" src="js/leaderboard-page.js"></script>
+    <script type="module" src="/js/leaderboard-page.js"></script>
 </body>
 </html>

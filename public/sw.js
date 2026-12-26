@@ -1,12 +1,14 @@
 // Service Worker for Bao — Offline-First App Shell & Asset Cache.
-const CACHE_NAME = 'bao-cache-v2.1.1';
+const CACHE_NAME = 'bao-cache-v2.2.0';
 
 const PRECACHE_URLS = [
     '/',
-    '/index.html',
-    '/leaderboard.html',
-    '/privacy.html',
-    '/account-deletion.html',
+    '/how-to-play',
+    '/bao-la-kiswahili',
+    '/sw',
+    '/leaderboard',
+    '/privacy',
+    '/account-deletion',
     '/style.css',
     '/manifest.webmanifest',
     '/icons/icon.svg',
@@ -82,9 +84,16 @@ self.addEventListener('fetch', (event) => {
     if (req.method !== 'GET') return;
 
     const url = new URL(req.url);
-    // Never intercept Socket.IO or cross-origin requests
+    // Never intercept Socket.IO, crawler files, verification files, or cross-origin requests
     if (url.origin !== self.location.origin) return;
-    if (url.pathname.startsWith('/socket.io')) return;
+    if (
+        url.pathname.startsWith('/socket.io') ||
+        url.pathname === '/robots.txt' ||
+        url.pathname === '/sitemap.xml' ||
+        url.pathname.startsWith('/.well-known/')
+    ) {
+        return;
+    }
 
     // Network-first for API requests, with clean offline JSON error
     if (url.pathname.startsWith('/api/')) {
@@ -95,6 +104,27 @@ self.addEventListener('fetch', (event) => {
                     { status: 503, headers: { 'Content-Type': 'application/json' } }
                 )
             )
+        );
+        return;
+    }
+
+    // Network-first for HTML document navigations so online users always get fresh SEO/app HTML
+    if (req.mode === 'navigate') {
+        event.respondWith(
+            fetch(req)
+                .then((res) => {
+                    if (res && res.ok) {
+                        const clone = res.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+                    }
+                    return res;
+                })
+                .catch(async () => {
+                    const cached = await caches.match(req);
+                    if (cached) return cached;
+                    const home = await caches.match('/');
+                    return home || new Response('Offline', { status: 503 });
+                })
         );
         return;
     }
@@ -113,13 +143,11 @@ self.addEventListener('fetch', (event) => {
                 .catch(() => null);
 
             if (cached) {
-                // Revalidate in background for HTML/JS/CSS
                 event.waitUntil(networkFetch);
                 return cached;
             }
             return networkFetch.then((res) => {
                 if (res) return res;
-                if (req.mode === 'navigate') return caches.match('/index.html');
                 return new Response('Offline', { status: 503 });
             });
         })

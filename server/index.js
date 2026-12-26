@@ -1,7 +1,9 @@
 require('dotenv').config({ path: require('node:path').join(__dirname, '.env') });
 const express = require('express');
+const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const compression = require('compression');
 const helmet = require('helmet');
 const cors = require('cors');
 const { Server } = require('socket.io');
@@ -59,8 +61,67 @@ function createServerApp() {
     const app = express();
     const server = http.createServer(app);
     const allowedOrigins = parseAllowedOrigins();
+    const publicDir = path.join(__dirname, '../public');
+    const canonicalHost = (process.env.CANONICAL_HOST || 'bao.mnembo.com').toLowerCase();
+    const canonicalOrigin = (process.env.CANONICAL_ORIGIN || `https://${canonicalHost}`).replace(/\/+$/, '');
+
+    const HTML_CANONICAL_REDIRECTS = Object.freeze({
+        '/index.html': '/',
+        '/how-to-play.html': '/how-to-play',
+        '/bao-la-kiswahili.html': '/bao-la-kiswahili',
+        '/sw-landing.html': '/sw',
+        '/leaderboard.html': '/leaderboard',
+        '/privacy.html': '/privacy',
+        '/account-deletion.html': '/account-deletion',
+    });
+
+    const CLEAN_PAGE_ROUTES = Object.freeze({
+        '/': 'index.html',
+        '/how-to-play': 'how-to-play.html',
+        '/bao-la-kiswahili': 'bao-la-kiswahili.html',
+        '/sw': 'sw-landing.html',
+        '/leaderboard': 'leaderboard.html',
+        '/privacy': 'privacy.html',
+        '/account-deletion': 'account-deletion.html',
+    });
+
+    function getRequestHost(req) {
+        return String(req.hostname || '').toLowerCase();
+    }
+
+    function isNonCanonicalPreviewHost(req) {
+        const host = getRequestHost(req);
+        if (!host) return false;
+        if (host === canonicalHost || host === 'localhost' || host === '127.0.0.1') return false;
+        return true;
+    }
+
+    function fileLastMod(filename) {
+        try {
+            return fs.statSync(path.join(publicDir, filename)).mtime.toISOString().slice(0, 10);
+        } catch {
+            return new Date().toISOString().slice(0, 10);
+        }
+    }
+
+    function sendHtmlPage(res, filename, { injectVerification = false } = {}) {
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        const fullPath = path.join(publicDir, filename);
+        const verificationToken = injectVerification
+            ? String(process.env.GOOGLE_SITE_VERIFICATION || '').trim()
+            : '';
+        if (verificationToken && /^[A-Za-z0-9_-]{8,128}$/.test(verificationToken)) {
+            const html = fs.readFileSync(fullPath, 'utf8').replace(
+                '</head>',
+                `    <meta name="google-site-verification" content="${verificationToken}">\n</head>`
+            );
+            return res.type('text/html; charset=utf-8').send(html);
+        }
+        return res.sendFile(fullPath);
+    }
 
     app.set('trust proxy', 1);
+    app.use(compression());
 
     const corsOriginCheck = (origin, callback) => {
         if (!origin || allowedOrigins.has(origin) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -100,9 +161,36 @@ function createServerApp() {
                 baseUri: ["'self'"],
             },
         },
+        referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
         crossOriginEmbedderPolicy: false,
         crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     }));
+
+    // Prevent indexing of preview hosts (*.a.run.app, *.hf.space), APIs, and temporary invite links
+    app.use((req, res, next) => {
+        if (isNonCanonicalPreviewHost(req) || req.path.startsWith('/api/') || req.path.startsWith('/invite/')) {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        next();
+    });
+
+    // Canonicalize duplicate .html URLs and trailing slashes via 301 before static middleware
+    app.use((req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+        const qsIndex = req.url.indexOf('?');
+        const qs = qsIndex >= 0 ? req.url.slice(qsIndex) : '';
+
+        if (Object.prototype.hasOwnProperty.call(HTML_CANONICAL_REDIRECTS, req.path)) {
+            return res.redirect(301, `${HTML_CANONICAL_REDIRECTS[req.path]}${qs}`);
+        }
+        if (req.path.length > 1 && req.path.endsWith('/')) {
+            const trimmed = req.path.slice(0, -1);
+            if (Object.prototype.hasOwnProperty.call(CLEAN_PAGE_ROUTES, trimmed)) {
+                return res.redirect(301, `${trimmed}${qs}`);
+            }
+        }
+        return next();
+    });
 
     app.use(cors({
         origin: corsOriginCheck,
@@ -113,9 +201,13 @@ function createServerApp() {
 
     app.use(express.json({ limit: '64kb' }));
 
-    // Static assets (offline client + shared plain-JS engine/AI/ELO)
+    // Static assets (long-lived caching for versioned media/vendor assets; index:false so HTML routes control headers)
     app.use('/shared', express.static(path.join(__dirname, '../shared'), { maxAge: '1h' }));
-    app.use(express.static(path.join(__dirname, '../public'), { maxAge: '1h' }));
+    app.use('/vendor', express.static(path.join(publicDir, 'vendor'), { maxAge: '7d' }));
+    app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '7d' }));
+    app.use('/icons', express.static(path.join(publicDir, 'icons'), { maxAge: '7d' }));
+    app.use('/images', express.static(path.join(publicDir, 'images'), { maxAge: '7d' }));
+    app.use(express.static(publicDir, { index: false, maxAge: '1h' }));
 
     // --- Runtime Multiplayer State ---
     const moveLocks = new Map();           // gameId -> Promise chain
@@ -310,22 +402,95 @@ function createServerApp() {
         ]);
     });
 
+    // Optional Google Search Console HTML file verification hook
+    const verificationFile = String(process.env.GOOGLE_SITE_VERIFICATION_FILE || '').trim();
+    if (verificationFile && /^google[a-f0-9]{8,64}\.html$/i.test(verificationFile)) {
+        app.get(`/${verificationFile}`, (_req, res) => {
+            res.type('text/html; charset=utf-8').send(`google-site-verification: ${verificationFile}`);
+        });
+    }
+
+    // Dynamic robots.txt — disallows crawling on preview hosts (*.a.run.app, *.hf.space)
+    app.get('/robots.txt', (req, res) => {
+        res.type('text/plain; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        if (isNonCanonicalPreviewHost(req)) {
+            return res.send('User-agent: *\nDisallow: /\n');
+        }
+        return res.send([
+            'User-agent: *',
+            'Allow: /',
+            'Disallow: /api/',
+            'Disallow: /invite/',
+            'Disallow: /socket.io/',
+            '',
+            `Sitemap: ${canonicalOrigin}/sitemap.xml`,
+            '',
+        ].join('\n'));
+    });
+
+    // Dynamic XML sitemap with hreflang alternates between English (/) and Swahili (/sw)
+    app.get('/sitemap.xml', (_req, res) => {
+        const homeLinks = [
+            `    <xhtml:link rel="alternate" hreflang="en" href="${canonicalOrigin}/"/>`,
+            `    <xhtml:link rel="alternate" hreflang="sw" href="${canonicalOrigin}/sw"/>`,
+            `    <xhtml:link rel="alternate" hreflang="x-default" href="${canonicalOrigin}/"/>`,
+        ].join('\n');
+
+        const urls = [
+            { loc: `${canonicalOrigin}/`, lastmod: fileLastMod('index.html'), changefreq: 'weekly', priority: '1.0', extra: homeLinks },
+            { loc: `${canonicalOrigin}/bao-la-kiswahili`, lastmod: fileLastMod('bao-la-kiswahili.html'), changefreq: 'monthly', priority: '0.9' },
+            { loc: `${canonicalOrigin}/how-to-play`, lastmod: fileLastMod('how-to-play.html'), changefreq: 'monthly', priority: '0.9' },
+            { loc: `${canonicalOrigin}/sw`, lastmod: fileLastMod('sw-landing.html'), changefreq: 'monthly', priority: '0.9', extra: homeLinks },
+            { loc: `${canonicalOrigin}/leaderboard`, lastmod: fileLastMod('leaderboard.html'), changefreq: 'daily', priority: '0.7' },
+            { loc: `${canonicalOrigin}/privacy`, lastmod: fileLastMod('privacy.html'), changefreq: 'yearly', priority: '0.3' },
+        ];
+
+        const xml = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+            ...urls.map((u) => [
+                '  <url>',
+                `    <loc>${u.loc}</loc>`,
+                `    <lastmod>${u.lastmod}</lastmod>`,
+                `    <changefreq>${u.changefreq}</changefreq>`,
+                `    <priority>${u.priority}</priority>`,
+                ...(u.extra ? [u.extra] : []),
+                '  </url>',
+            ].join('\n')),
+            '</urlset>',
+            '',
+        ].join('\n');
+
+        res.type('application/xml; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.send(xml);
+    });
+
     // Dedicated web pages & invite redirect
-    app.get('/leaderboard', (_req, res) => {
-        res.sendFile(path.join(__dirname, '../public/leaderboard.html'));
-    });
-    app.get('/privacy', (_req, res) => {
-        res.sendFile(path.join(__dirname, '../public/privacy.html'));
-    });
-    app.get('/account-deletion', (_req, res) => {
-        res.sendFile(path.join(__dirname, '../public/account-deletion.html'));
-    });
+    app.get('/how-to-play', (_req, res) => sendHtmlPage(res, 'how-to-play.html'));
+    app.get('/bao-la-kiswahili', (_req, res) => sendHtmlPage(res, 'bao-la-kiswahili.html'));
+    app.get('/sw', (_req, res) => sendHtmlPage(res, 'sw-landing.html'));
+    app.get('/leaderboard', (_req, res) => sendHtmlPage(res, 'leaderboard.html'));
+    app.get('/privacy', (_req, res) => sendHtmlPage(res, 'privacy.html'));
+    app.get('/account-deletion', (_req, res) => sendHtmlPage(res, 'account-deletion.html'));
     app.get('/invite/:code', (req, res) => {
         const cleanCode = encodeURIComponent(String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12));
         res.redirect(`/?invite=${cleanCode}`);
     });
-    app.get('/', (_req, res) => {
-        res.sendFile(path.join(__dirname, '../public/index.html'));
+    app.get('/', (_req, res) => sendHtmlPage(res, 'index.html', { injectVerification: true }));
+
+    // Catch-all 404 (real HTTP 404 — prevents soft-404s)
+    app.use((req, res) => {
+        if (req.path.startsWith('/api/')) {
+            return res.status(404).json({ message: 'Not found.' });
+        }
+        if (req.method === 'GET' || req.method === 'HEAD') {
+            res.status(404);
+            res.setHeader('Cache-Control', 'no-cache');
+            return res.sendFile(path.join(publicDir, '404.html'));
+        }
+        return res.status(404).end();
     });
 
     // --- Socket.IO Real-Time Layer ---

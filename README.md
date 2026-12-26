@@ -1,5 +1,7 @@
 # Bao – The East African Board Game
 
+**Play online free:** [https://bao.mnembo.com](https://bao.mnembo.com) · [How to Play](https://bao.mnembo.com/how-to-play) · [Bao la Kiswahili](https://bao.mnembo.com/bao-la-kiswahili) · [Kiswahili](https://bao.mnembo.com/sw)
+
 An offline-first, mobile-ready 3D & 2D implementation of **Bao** (supporting both **Bao Classic / Quick** and authentic **Bao la Kiswahili** with Namua, Nyumba, and Kichwa rules), built with plain JavaScript, Node.js, Socket.IO, Three.js, MongoDB, and Capacitor for Google Play Android.
 
 ## Features

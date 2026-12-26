@@ -32,7 +32,21 @@ function main() {
     execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'sync-vendor.js')], { stdio: 'inherit' });
 
     fs.rmSync(OUT_DIR, { recursive: true, force: true });
-    copyDirFiltered(PUBLIC_DIR, OUT_DIR, new Set(['sw.js', 'privacy.html', 'account-deletion.html', 'leaderboard.html']));
+    copyDirFiltered(
+        PUBLIC_DIR,
+        OUT_DIR,
+        new Set([
+            'sw.js',
+            'privacy.html',
+            'account-deletion.html',
+            'leaderboard.html',
+            'how-to-play.html',
+            'bao-la-kiswahili.html',
+            'sw-landing.html',
+            '404.html',
+            'images',
+        ])
+    );
     copyDirFiltered(SHARED_DIR, path.join(OUT_DIR, 'shared'), new Set(['package.json']));
 
     // Inject production mobile runtime config (points online multiplayer to Cloud Run custom domain)

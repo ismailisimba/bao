@@ -1537,21 +1537,24 @@ dialog::backdrop {
 .loading-bar { height: 100%; width: 0%; background: var(--gold); transition: width 0.25s ease; }
 .loading-status { font-size: 0.82rem; color: var(--cream-dim); }
 
-/* ===================== LEGAL / DOC PAGES ===================== */
+/* ===================== LEGAL / DOC / SEO GUIDE PAGES ===================== */
 .doc-page { overflow-y: auto; }
 .doc-container {
-    max-width: 760px;
+    max-width: 820px;
     margin: 0 auto;
     padding: 28px 20px 64px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
 }
-.doc-container h1 { color: var(--gold-strong); font-size: 1.8rem; }
-.doc-container h2 { color: var(--gold); font-size: 1.15rem; margin-top: 10px; }
-.doc-container ul, .doc-container ol { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--cream-dim); }
+.doc-container h1 { color: var(--gold-strong); font-size: clamp(1.6rem, 3.5vw, 2.2rem); }
+.doc-container h2 { color: var(--gold); font-size: 1.25rem; margin-top: 12px; }
+.doc-container h3 { color: var(--cream); font-size: 1.04rem; margin-top: 6px; }
+.doc-container ul, .doc-container ol { padding-left: 22px; display: flex; flex-direction: column; gap: 8px; color: var(--cream-dim); }
 .doc-container p { color: var(--cream-dim); }
-.doc-meta { font-size: 0.84rem; color: var(--cream-dim); }
+.doc-container strong { color: var(--cream); }
+.doc-meta { font-size: 0.86rem; color: var(--cream-dim); }
+.doc-lead { font-size: 1.04rem; color: var(--cream); }
 .doc-form {
     background: var(--bg-card);
     border: 1px solid var(--glass-border);
@@ -1563,6 +1566,274 @@ dialog::backdrop {
     max-width: 420px;
 }
 .doc-status { min-height: 20px; font-weight: 600; }
+
+/* Breadcrumbs (modern-web-guidance: breadcrumbs — CSS-generated decorative slash) */
+.breadcrumb > ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.86rem;
+    color: var(--cream-dim);
+}
+.breadcrumb > ol > li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.breadcrumb > ol > li + li::before {
+    content: "/" / "";
+    color: var(--gold-dim);
+}
+.breadcrumb > ol > li > a {
+    color: var(--gold);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+.breadcrumb > ol > li > a:focus-visible {
+    position: relative;
+    z-index: 1;
+}
+.breadcrumb > ol > li > a[aria-current="page"] {
+    color: var(--cream);
+    font-weight: 700;
+    text-decoration: none;
+}
+@media (forced-colors: active) {
+    .breadcrumb > ol > li > a[aria-current="page"] {
+        text-decoration: underline;
+    }
+}
+
+/* Below-the-fold Home Overview & Native FAQ Accordions */
+.seo-overview {
+    margin-top: 8px;
+    padding: 24px;
+    border-radius: var(--radius);
+    background: var(--bg-surface);
+    border: 1px solid var(--glass-border);
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+}
+.seo-overview-intro {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.seo-overview-intro h2,
+.faq-section h2 {
+    font-size: 1.2rem;
+    color: var(--gold-strong);
+}
+.seo-overview-intro p {
+    color: var(--cream-dim);
+    font-size: 0.94rem;
+}
+.seo-overview-intro strong { color: var(--cream); }
+.seo-link-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.faq-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+details.faq-item {
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    padding: 0 16px;
+    transition: border-color var(--transition), background var(--transition);
+}
+details.faq-item[open] {
+    border-color: var(--gold-dim);
+    background: var(--bg-card-hi);
+}
+details.faq-item > summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 14px 28px 14px 0;
+    position: relative;
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--cream);
+    min-block-size: var(--target-size);
+    display: flex;
+    align-items: center;
+}
+details.faq-item > summary::-webkit-details-marker { display: none; }
+details.faq-item > summary::after {
+    content: "+";
+    position: absolute;
+    right: 2px;
+    color: var(--gold);
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1;
+}
+details.faq-item[open] > summary::after {
+    content: "−";
+}
+details.faq-item > p {
+    padding: 0 0 14px;
+    color: var(--cream-dim);
+    font-size: 0.92rem;
+}
+
+/* CTA Banner, Visual 4x8 Bao Board Diagram, Glossary & Showcase Cards */
+.cta-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 20px;
+    border-radius: var(--radius);
+    background: linear-gradient(135deg, rgba(226, 179, 70, 0.16), rgba(36, 21, 10, 0.96));
+    border: 1px solid var(--gold-dim);
+}
+.cta-banner-copy {
+    flex: 1 1 260px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.cta-banner-copy strong { font-size: 1.08rem; color: var(--gold-strong); }
+.cta-banner-copy p { font-size: 0.9rem; color: var(--cream); }
+.cta-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.board-diagram-wrap {
+    overflow-x: auto;
+    padding: 16px;
+    border-radius: var(--radius);
+    background: var(--bg-card);
+    border: 1px solid var(--glass-border);
+}
+.board-diagram {
+    width: 100%;
+    min-width: 520px;
+    border-collapse: separate;
+    border-spacing: 6px;
+    text-align: center;
+    font-size: 0.82rem;
+}
+.board-diagram th {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--cream-dim);
+    padding: 4px 6px;
+    text-align: left;
+    white-space: nowrap;
+}
+.board-diagram td {
+    padding: 8px 6px;
+    border-radius: 10px;
+    background: rgba(13, 8, 5, 0.72);
+    border: 1px solid var(--glass-border);
+    color: var(--cream);
+    font-variant-numeric: tabular-nums;
+}
+.board-diagram td.pit-nyumba {
+    border-color: var(--gold);
+    background: var(--gold-glow);
+    color: var(--gold-strong);
+    font-weight: 700;
+}
+.board-diagram td.pit-kichwa {
+    border-color: rgba(116, 196, 86, 0.55);
+    color: var(--green);
+    font-weight: 700;
+}
+.board-diagram tr.board-divider td {
+    padding: 2px;
+    border: none;
+    background: transparent;
+    border-top: 2px dashed var(--gold-dim);
+}
+
+.glossary-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+}
+.glossary-card {
+    padding: 14px 16px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    border: 1px solid var(--glass-border);
+}
+.glossary-card dt {
+    font-weight: 700;
+    color: var(--gold-strong);
+    margin-bottom: 4px;
+}
+.glossary-card dd {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--cream-dim);
+}
+
+.showcase-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+}
+.showcase-figure {
+    margin: 0;
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg-card);
+    border: 1px solid var(--glass-border);
+    display: flex;
+    flex-direction: column;
+}
+.showcase-figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.showcase-figure figcaption {
+    padding: 12px 14px;
+    font-size: 0.86rem;
+    color: var(--cream-dim);
+}
+.hero-figure {
+    margin: 4px 0;
+    border-radius: var(--radius);
+    overflow: hidden;
+    border: 1px solid var(--glass-border);
+    background: var(--bg-card);
+}
+.hero-figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.doc-footer {
+    margin-top: 24px;
+    padding-top: 18px;
+    border-top: 1px solid var(--glass-border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    font-size: 0.86rem;
+    color: var(--cream-dim);
+}
 
 /* ===================== RESPONSIVE BREAKPOINTS ===================== */
 @keyframes spin { to { transform: rotate(360deg); } }
