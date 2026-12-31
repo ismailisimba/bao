@@ -2119,6 +2119,7 @@ async function init() {
             ['kiswahili-guide-link', '/bao-la-kiswahili'],
             ['sw-guide-link', '/sw'],
             ['leaderboard-footer-link', '/leaderboard'],
+            ['about-link', '/about'],
         ];
         for (const [id, route] of externalLinks) {
             const link = document.getElementById(id);

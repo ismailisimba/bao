@@ -71,6 +71,7 @@ function createServerApp() {
         '/bao-la-kiswahili.html': '/bao-la-kiswahili',
         '/sw-landing.html': '/sw',
         '/leaderboard.html': '/leaderboard',
+        '/about.html': '/about',
         '/privacy.html': '/privacy',
         '/account-deletion.html': '/account-deletion',
     });
@@ -81,6 +82,7 @@ function createServerApp() {
         '/bao-la-kiswahili': 'bao-la-kiswahili.html',
         '/sw': 'sw-landing.html',
         '/leaderboard': 'leaderboard.html',
+        '/about': 'about.html',
         '/privacy': 'privacy.html',
         '/account-deletion': 'account-deletion.html',
     });
@@ -443,6 +445,7 @@ function createServerApp() {
             { loc: `${canonicalOrigin}/how-to-play`, lastmod: fileLastMod('how-to-play.html'), changefreq: 'monthly', priority: '0.9' },
             { loc: `${canonicalOrigin}/sw`, lastmod: fileLastMod('sw-landing.html'), changefreq: 'monthly', priority: '0.9', extra: homeLinks },
             { loc: `${canonicalOrigin}/leaderboard`, lastmod: fileLastMod('leaderboard.html'), changefreq: 'daily', priority: '0.7' },
+            { loc: `${canonicalOrigin}/about`, lastmod: fileLastMod('about.html'), changefreq: 'monthly', priority: '0.6' },
             { loc: `${canonicalOrigin}/privacy`, lastmod: fileLastMod('privacy.html'), changefreq: 'yearly', priority: '0.3' },
         ];
 
@@ -472,6 +475,7 @@ function createServerApp() {
     app.get('/bao-la-kiswahili', (_req, res) => sendHtmlPage(res, 'bao-la-kiswahili.html'));
     app.get('/sw', (_req, res) => sendHtmlPage(res, 'sw-landing.html'));
     app.get('/leaderboard', (_req, res) => sendHtmlPage(res, 'leaderboard.html'));
+    app.get('/about', (_req, res) => sendHtmlPage(res, 'about.html'));
     app.get('/privacy', (_req, res) => sendHtmlPage(res, 'privacy.html'));
     app.get('/account-deletion', (_req, res) => sendHtmlPage(res, 'account-deletion.html'));
     app.get('/invite/:code', (req, res) => {

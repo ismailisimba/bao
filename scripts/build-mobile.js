@@ -40,6 +40,7 @@ function main() {
             'privacy.html',
             'account-deletion.html',
             'leaderboard.html',
+            'about.html',
             'how-to-play.html',
             'bao-la-kiswahili.html',
             'sw-landing.html',

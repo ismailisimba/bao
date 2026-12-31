@@ -2030,6 +2030,88 @@ details.faq-item > p {
     color: var(--cream-dim);
 }
 
+/* About Us Contributor Cards */
+.contributors-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    margin: 4px 0 8px;
+}
+.contributor-card {
+    background: var(--bg-card);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: var(--shadow);
+}
+.contributor-card.is-ai {
+    border-color: rgba(226, 179, 70, 0.34);
+    background: linear-gradient(155deg, rgba(40, 24, 12, 0.94), rgba(22, 14, 9, 0.96));
+}
+.contributor-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.contributor-head h3 {
+    margin: 0;
+    font-size: 1.06rem;
+    color: var(--gold-strong);
+}
+.contributor-role {
+    font-size: 0.8rem;
+    color: var(--cream-dim);
+    margin: 2px 0 0;
+}
+.contributor-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 1rem;
+    letter-spacing: 0.8px;
+    flex-shrink: 0;
+    border: 1px solid var(--glass-border);
+}
+.contributor-avatar.avatar-gold {
+    background: linear-gradient(135deg, #e5b74a 0%, #9e711d 100%);
+    color: #140a04;
+}
+.contributor-avatar.avatar-emerald {
+    background: linear-gradient(135deg, #21855e 0%, #0d4530 100%);
+    color: #e8fbf2;
+    border-color: rgba(116, 196, 86, 0.45);
+}
+.contributor-avatar.avatar-obsidian {
+    background: linear-gradient(135deg, #3a465c 0%, #19202d 100%);
+    color: #e8f2ff;
+    border-color: rgba(186, 212, 248, 0.45);
+}
+.contributor-avatar.avatar-copper {
+    background: linear-gradient(135deg, #df8358 0%, #7d3a1e 100%);
+    color: #fff3eb;
+    border-color: rgba(242, 166, 128, 0.48);
+}
+.contributor-card > p {
+    font-size: 0.9rem;
+    color: var(--cream-dim);
+    margin: 0;
+}
+.contributor-links {
+    margin-top: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
 /* ===================== RESPONSIVE BREAKPOINTS ===================== */
 @keyframes spin { to { transform: rotate(360deg); } }
 

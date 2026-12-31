@@ -184,6 +184,7 @@ test('SEO: robots.txt, sitemap.xml, canonical host protection, 301 redirects, gz
         'https://bao.mnembo.com/how-to-play',
         'https://bao.mnembo.com/sw',
         'https://bao.mnembo.com/leaderboard',
+        'https://bao.mnembo.com/about',
         'https://bao.mnembo.com/privacy',
     ]) {
         assert.ok(xml.includes(`<loc>${loc}</loc>`), `sitemap.xml missing ${loc}`);
@@ -211,6 +212,7 @@ test('SEO: robots.txt, sitemap.xml, canonical host protection, 301 redirects, gz
         { route: '/bao-la-kiswahili', canonical: 'https://bao.mnembo.com/bao-la-kiswahili', expectLd: true },
         { route: '/sw', canonical: 'https://bao.mnembo.com/sw', expectLd: true },
         { route: '/leaderboard', canonical: 'https://bao.mnembo.com/leaderboard', expectLd: true },
+        { route: '/about', canonical: 'https://bao.mnembo.com/about', expectLd: true },
         { route: '/privacy', canonical: 'https://bao.mnembo.com/privacy', expectLd: true },
         { route: '/account-deletion', canonical: 'https://bao.mnembo.com/account-deletion', expectLd: false },
     ];
@@ -240,6 +242,8 @@ test('SEO: robots.txt, sitemap.xml, canonical host protection, 301 redirects, gz
         ['/bao-la-kiswahili.html', '/bao-la-kiswahili'],
         ['/sw-landing.html', '/sw'],
         ['/leaderboard.html', '/leaderboard'],
+        ['/about.html', '/about'],
+        ['/about/', '/about'],
         ['/privacy.html', '/privacy'],
         ['/account-deletion.html', '/account-deletion'],
     ];
