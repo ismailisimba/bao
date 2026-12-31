@@ -1,7 +1,7 @@
 // Shared deterministic Bao game engine (plain JavaScript ES module).
 // Supports two complete rulesets:
 //   1. 'classic'   — Bao Classic / Quick (all pits start with 2 seeds, single direction,
-//                    inner-row >=10 lock, capture opposite inner + unlocked back pit on empty-pit landing).
+//                    inner-row >=10 lock, capture opposite inner (<10) + full outer pit behind it regardless of count).
 //   2. 'kiswahili' — Authentic Bao la Kiswahili (Namua + Mtaji phases, Nyumba, Kichwa, Kimbi,
 //                    clockwise/counter-clockwise sowing, mandatory capture, inner-row win condition).
 //
@@ -292,8 +292,9 @@ function makeMoveClassic(state, move) {
                 const opponentPit = getOpponentPit(currentPit);
                 const backOpponentPit = getOuterPitBehind(opponentPit);
                 const frontCount = board[opponentPit] > 0 && board[opponentPit] < 10 ? board[opponentPit] : 0;
-                // FIX: preserve locked (>=10) back pits instead of wiping them to 0!
-                const backCount = backOpponentPit >= 0 && board[backOpponentPit] > 0 && board[backOpponentPit] < 10
+                // Outer-row pits are never locked: when the front inner pit (<10) is captured,
+                // capture ALL seeds in the outer-row pit directly behind it regardless of seed count.
+                const backCount = backOpponentPit >= 0 && board[backOpponentPit] > 0
                     ? board[backOpponentPit]
                     : 0;
                 const capturedSeeds = frontCount + backCount;

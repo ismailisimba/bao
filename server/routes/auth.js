@@ -303,7 +303,7 @@ router.get('/me', authenticateToken, async (req, res) => {
         const higherRanked = await Profile.countDocuments({
             isBot: { $ne: true },
             isDeleted: { $ne: true },
-            pvpGamesPlayed: { $gt: 0 },
+            gamesPlayed: { $gt: 0 },
             elo: { $gt: profile.elo ?? 1200 },
         });
         res.json({
@@ -313,7 +313,8 @@ router.get('/me', authenticateToken, async (req, res) => {
             authProvider: user.authProvider || 'pin',
             isGuest: Boolean(user.isGuest),
             elo: profile.elo ?? 1200,
-            pvpRank: (profile.pvpGamesPlayed || 0) > 0 ? higherRanked + 1 : null,
+            rank: (profile.gamesPlayed || 0) > 0 ? higherRanked + 1 : null,
+            pvpRank: (profile.gamesPlayed || 0) > 0 ? higherRanked + 1 : null,
             pvpWins: profile.pvpWins || 0,
             pvpLosses: profile.pvpLosses || 0,
             pvpDraws: profile.pvpDraws || 0,

@@ -1011,6 +1011,32 @@ input:focus, select:focus {
     background: linear-gradient(160deg, #7e7568 0%, #5e564b 55%, #464037 100%);
     border-color: #c29947;
 }
+.board-2d-frame[data-board-theme="zanzibar_door"] {
+    border-radius: 16px;
+    background: linear-gradient(160deg, #4b2517 0%, #31170e 58%, #210e08 100%);
+    border: 4px double #e5b842;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.78), inset 0 0 0 2px rgba(229, 184, 66, 0.35);
+}
+.board-2d-frame[data-board-theme="rift_obsidian"] {
+    border-radius: 18px;
+    background: linear-gradient(155deg, #2d323c 0%, #1c2028 58%, #111419 100%);
+    border-color: #d0dae6;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8), inset 0 1px 6px rgba(224, 234, 248, 0.2);
+}
+.board-2d-frame[data-board-theme="rift_obsidian"] .board-2d-divider {
+    background: linear-gradient(90deg, transparent, #cbd6e4, transparent);
+}
+.board-2d-frame[data-board-theme="malachite_copper"] {
+    border-radius: 20px;
+    background:
+        repeating-linear-gradient(135deg, rgba(64, 178, 128, 0.22) 0 12px, rgba(12, 68, 49, 0.26) 12px 24px),
+        linear-gradient(160deg, #1b6b4f 0%, #114c37 58%, #0a3324 100%);
+    border: 3px solid #dd8158;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75), inset 0 2px 8px rgba(102, 214, 162, 0.22);
+}
+.board-2d-frame[data-board-theme="malachite_copper"] .board-2d-divider {
+    background: linear-gradient(90deg, transparent, #e48e66, transparent);
+}
 
 .board-2d-frame[data-seed-style="cowrie"] .seed-dot {
     background: radial-gradient(circle at 32% 28%, #fbf5ea, #dfd0b4 62%, #8e6132 100%);
@@ -1025,12 +1051,54 @@ input:focus, select:focus {
 .board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v1 {
     background: radial-gradient(circle at 30% 25%, #ffe6a1, #e39624 58%, #7a4508 100%);
 }
-.board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v2 {
+.board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v2,
+.board-2d-frame[data-seed-style="gemstones"] .seed-dot.seed-v3 {
     background: radial-gradient(circle at 30% 25%, #9bf0c9, #208f60 58%, #0e4a2f 100%);
 }
 .board-2d-frame[data-seed-style="brass"] .seed-dot {
     background: radial-gradient(circle at 35% 30%, #f5d678, #4d2f18 55%, #1e1108 100%);
     box-shadow: 0 0 0 1px rgba(226, 179, 70, 0.7), 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.board-2d-frame[data-seed-style="kilwa_coins"] .seed-dot.seed-v0,
+.board-2d-frame[data-seed-style="kilwa_coins"] .seed-dot.seed-v3 {
+    background: radial-gradient(circle at 35% 30%, #f5d384, #b6833f 62%, #5c3c16 100%);
+    box-shadow: inset 0 0 0 1px rgba(250, 224, 152, 0.8), 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.board-2d-frame[data-seed-style="kilwa_coins"] .seed-dot.seed-v1 {
+    background: radial-gradient(circle at 35% 30%, #f6b58e, #c46c43 62%, #542c1a 100%);
+    box-shadow: inset 0 0 0 1px rgba(248, 190, 154, 0.75), 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.board-2d-frame[data-seed-style="kilwa_coins"] .seed-dot.seed-v2 {
+    background: radial-gradient(circle at 35% 30%, #f3f7fc, #aeb5bf 62%, #535b66 100%);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8), 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.board-2d-frame[data-seed-style="maasai_beads"] .seed-dot {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.board-2d-frame[data-seed-style="maasai_beads"] .seed-dot.seed-v0 {
+    background: radial-gradient(circle at 50% 50%, #1c0c06 24%, #e5383e 32%, #9e151a 100%);
+}
+.board-2d-frame[data-seed-style="maasai_beads"] .seed-dot.seed-v1 {
+    background: radial-gradient(circle at 50% 50%, #1c0c06 24%, #3c78f0 32%, #133891 100%);
+}
+.board-2d-frame[data-seed-style="maasai_beads"] .seed-dot.seed-v2 {
+    background: radial-gradient(circle at 50% 50%, #1c0c06 24%, #f8c63d 32%, #a87108 100%);
+}
+.board-2d-frame[data-seed-style="maasai_beads"] .seed-dot.seed-v3 {
+    background: radial-gradient(circle at 50% 50%, #1c0c06 24%, #f9f3e7 32%, #b5a58d 100%);
+}
+.board-2d-frame[data-seed-style="kisii_soapstone"] .seed-dot {
+    border-radius: 42% 58% 52% 48%;
+}
+.board-2d-frame[data-seed-style="kisii_soapstone"] .seed-dot.seed-v0,
+.board-2d-frame[data-seed-style="kisii_soapstone"] .seed-dot.seed-v3 {
+    background: radial-gradient(circle at 34% 28%, #f0c0b2, #d48d7a 62%, #6e3c30 100%);
+}
+.board-2d-frame[data-seed-style="kisii_soapstone"] .seed-dot.seed-v1 {
+    background: radial-gradient(circle at 34% 28%, #faf4e8, #dfd2bc 62%, #6b5d49 100%);
+}
+.board-2d-frame[data-seed-style="kisii_soapstone"] .seed-dot.seed-v2 {
+    background: radial-gradient(circle at 34% 28%, #c2cbc2, #869086 62%, #3a423b 100%);
 }
 
 .pit-2d.is-telegraph {
@@ -1184,6 +1252,76 @@ input:focus, select:focus {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+}
+
+/* Live Turn Animation Progress Bar & Skip Button (modern-web-guidance: progress) */
+.turn-progress-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px 6px 14px;
+    border-radius: 14px;
+    background: rgba(24, 14, 7, 0.95);
+    border: 1px solid var(--gold-dim);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(10px);
+    width: min(92vw, 440px);
+}
+.turn-progress-info {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 72px;
+    flex-shrink: 0;
+}
+.turn-progress-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    color: var(--gold-strong);
+    line-height: 1.2;
+}
+.turn-progress-count {
+    font-size: 0.72rem;
+    color: var(--cream-dim);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+progress.turn-progress {
+    --progress-bar-radius: 999px;
+    --progress-bar-track: rgba(255, 255, 255, 0.12);
+    --progress-bar-fill: linear-gradient(90deg, #c7932a 0%, #f3cc68 100%);
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    flex: 1;
+    min-inline-size: 72px;
+    block-size: 10px;
+    border-radius: var(--progress-bar-radius);
+    background: var(--progress-bar-track);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+progress.turn-progress::-webkit-progress-bar {
+    background: transparent;
+}
+progress.turn-progress::-webkit-progress-value {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.16s linear;
+}
+progress.turn-progress::-moz-progress-bar {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+}
+@media (prefers-reduced-motion: reduce) {
+    progress.turn-progress::-webkit-progress-value {
+        transition: none;
+    }
+}
+.turn-skip-btn {
+    flex-shrink: 0;
+    padding: 6px 12px;
+    white-space: nowrap;
 }
 
 .status-strip {
@@ -1424,6 +1562,41 @@ dialog::backdrop {
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
+.elo-delta-banner.is-muted {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--glass-border);
+    color: var(--cream-dim);
+    font-weight: 500;
+    font-size: 0.84rem;
+}
+
+/* Post-game Funny & Educational African History Quote Card */
+.history-quote-card {
+    margin: 2px 0;
+    padding: 14px 16px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, rgba(226, 179, 70, 0.10), rgba(36, 21, 10, 0.94));
+    border: 1px solid rgba(226, 179, 70, 0.30);
+    border-left: 4px solid var(--gold);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.history-quote-card blockquote {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.5;
+    color: var(--cream);
+    font-style: italic;
+}
+.history-quote-card figcaption {
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.35px;
+    color: var(--gold-strong);
+}
+
 .gameover-actions { display: flex; flex-direction: column; gap: 8px; }
 
 /* Confirm */
@@ -1435,7 +1608,29 @@ dialog::backdrop {
     margin-top: 8px;
 }
 
-/* Leaderboard Table */
+/* Leaderboard Table & Mode Filter Tabs */
+.lb-mode-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.lb-mode-tab {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--cream-dim);
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--transition), border-color var(--transition), color var(--transition);
+}
+.lb-mode-tab.active {
+    background: var(--gold-glow);
+    border-color: var(--gold);
+    color: var(--gold-strong);
+}
 .my-rank-banner {
     padding: 10px 14px;
     border-radius: var(--radius-sm);
@@ -1866,8 +2061,16 @@ details.faq-item > p {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        transition-duration: 0.01ms !important;
+    .queue-spinner {
+        animation-duration: 6s;
+    }
+    .pit-2d.pulse-sow,
+    .pit-2d.pulse-capture {
+        animation: none;
+    }
+    .btn-primary:hover:not(:disabled),
+    .pit-2d.is-selected,
+    .pit-2d.is-telegraph {
+        transform: none;
     }
 }

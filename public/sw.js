@@ -1,5 +1,5 @@
 // Service Worker for Bao — Offline-First App Shell & Asset Cache.
-const CACHE_NAME = 'bao-cache-v2.2.0';
+const CACHE_NAME = 'bao-cache-v2.3.0';
 
 const PRECACHE_URLS = [
     '/',
@@ -25,6 +25,7 @@ const PRECACHE_URLS = [
     '/js/gameObjects.js',
     '/js/boardThemes.js',
     '/js/seedStyles.js',
+    '/js/historyQuotes.js',
     '/js/GameScene.js',
     '/js/EnvironmentManager.js',
     '/js/Board2D.js',
@@ -54,6 +55,15 @@ const PRECACHE_URLS = [
     '/assets/pbr/coral/albedo.webp',
     '/assets/pbr/coral/normal.webp',
     '/assets/pbr/coral/roughness.webp',
+    '/assets/pbr/walnut/albedo.webp',
+    '/assets/pbr/walnut/normal.webp',
+    '/assets/pbr/walnut/roughness.webp',
+    '/assets/pbr/obsidian/albedo.webp',
+    '/assets/pbr/obsidian/normal.webp',
+    '/assets/pbr/obsidian/roughness.webp',
+    '/assets/pbr/marble/albedo.webp',
+    '/assets/pbr/marble/normal.webp',
+    '/assets/pbr/marble/roughness.webp',
 ];
 
 self.addEventListener('install', (event) => {
@@ -108,8 +118,16 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Network-first for HTML document navigations so online users always get fresh SEO/app HTML
-    if (req.mode === 'navigate') {
+    // Network-first for HTML navigations and app code (/js/, /shared/, /style.css)
+    // so online users always receive consistent module versions after a deploy,
+    // with seamless offline cache fallback.
+    const isAppCode =
+        req.mode === 'navigate' ||
+        url.pathname.startsWith('/js/') ||
+        url.pathname.startsWith('/shared/') ||
+        url.pathname === '/style.css';
+
+    if (isAppCode) {
         event.respondWith(
             fetch(req)
                 .then((res) => {
@@ -122,8 +140,11 @@ self.addEventListener('fetch', (event) => {
                 .catch(async () => {
                     const cached = await caches.match(req);
                     if (cached) return cached;
-                    const home = await caches.match('/');
-                    return home || new Response('Offline', { status: 503 });
+                    if (req.mode === 'navigate') {
+                        const home = await caches.match('/');
+                        if (home) return home;
+                    }
+                    return new Response('Offline', { status: 503 });
                 })
         );
         return;

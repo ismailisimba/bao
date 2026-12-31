@@ -4,9 +4,10 @@ import EnvironmentManager from './EnvironmentManager.js';
 import { loadGameAssets } from './gameObjects.js';
 import {
     BOARD_THEMES,
+    isSculptedTheme,
     getBoardPbrMaterial,
     buildBoardTrimOverlay,
-    buildSculptedCanoeBoard,
+    buildSculptedBoard,
 } from './boardThemes.js';
 import { getSeedBlueprint, instantiateSeed } from './seedStyles.js';
 import { audio } from './audio.js';
@@ -61,6 +62,7 @@ export default class GameScene {
 
         this.isAnimating = false;
         this.activeTimeline = null;
+        this._activeFinalState = null;
         this.isPaused = false;
         this.initialized = false;
         this.cameraOriented = false;
@@ -75,6 +77,7 @@ export default class GameScene {
         this.liveBoardCounts = null;
         this.pendingState = null;
         this.onAnimationComplete = null;
+        this.onAnimationProgress = null;
         this.rafId = null;
 
         this._activePointers = new Set();
@@ -273,9 +276,9 @@ export default class GameScene {
         const meta = BOARD_THEMES.find((t) => t.id === this.options.boardTheme) || BOARD_THEMES[0];
         this._disposeGroupChildren(this.boardThemeGroup);
 
-        if (meta.mode === 'sculpted') {
+        if (meta.mode !== 'glb') {
             this.boardModel.visible = false;
-            const sculpted = await buildSculptedCanoeBoard({
+            const sculpted = await buildSculptedBoard({
                 themeId: meta.id,
                 pitPositions: this.pitPositions,
                 boardDimensions: this.boardDimensions,
@@ -567,7 +570,7 @@ export default class GameScene {
         const tightRadius = Math.max(4.5, Math.min(colWidth * 0.23, this.seedDimensions.x * 1.45));
         const angle = Math.random() * Math.PI * 2;
         const radius = Math.sqrt(Math.random()) * tightRadius;
-        const isSculpted = this.options.boardTheme === 'canoe' || this.options.boardTheme === 'kilwa_stone';
+        const isSculpted = isSculptedTheme(this.options.boardTheme);
         const yDrop = isSculpted ? 4.8 : 1.6;
         return new THREE.Vector3(
             pitWorldPosition.x + Math.cos(angle) * radius,
@@ -600,6 +603,7 @@ export default class GameScene {
         }
 
         this.isAnimating = true;
+        this._activeFinalState = finalState;
         this.telegraphPitIndex = null;
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
@@ -615,44 +619,36 @@ export default class GameScene {
             ? [...this.currentGameState.board]
             : [...finalState.board];
 
-        // Deliberate, readable cadence on normal turns (untouched up to ~11.5s),
-        // with a smooth adaptive time-budget cap so extreme 100+ seed Classic relays never stall!
-        let rawSeconds = 0;
-        for (const s of sequence) {
-            if (s.action === 'plant') rawSeconds += 0.44;
-            else if (s.action === 'lift' || s.action === 'relay') rawSeconds += 0.42;
-            else if (s.action === 'capture') rawSeconds += 0.66;
-            else if (s.action === 'sow') rawSeconds += 0.34;
-        }
-        const userSpeed = this.options.animSpeed || 1;
-        const maxTurnSec = 9.5 / userSpeed;
-        const speed = (rawSeconds / userSpeed > maxTurnSec)
-            ? (rawSeconds / maxTurnSec)
-            : userSpeed;
+        // Constant per-move timing: every seed action takes the exact same deliberate duration
+        // regardless of how long a relay chain gets (players can tap Skip anytime to jump to end state).
+        const speed = this.options.animSpeed || 1;
         const dur = (base) => Math.max(0.018, base / speed);
+        const totalSteps = Math.max(1, sequence.length);
+        let activeStepNumber = 0;
+        let activeAction = sequence[0]?.action || 'sow';
+
+        this.onAnimationProgress?.({
+            progress: 0,
+            currentStep: 0,
+            totalSteps,
+            action: activeAction,
+        });
 
         const seedsInHand = [];
         let sowCounter = 0;
 
         const tl = window.gsap.timeline({
+            onUpdate: () => {
+                if (!this.isAnimating) return;
+                this.onAnimationProgress?.({
+                    progress: tl.progress(),
+                    currentStep: activeStepNumber,
+                    totalSteps,
+                    action: activeAction,
+                });
+            },
             onComplete: () => {
-                this.activeTimeline = null;
-                this.liveBoardCounts = null;
-                this._syncBoardWithState(finalState);
-                this.isAnimating = false;
-                if (finalState.gameOver) {
-                    audio.playVictory();
-                    hapticSuccess();
-                } else {
-                    audio.playTurnChime();
-                }
-                this.onAnimationComplete?.(finalState);
-
-                if (this.pendingState) {
-                    const next = this.pendingState;
-                    this.pendingState = null;
-                    this.playMoveAnimation(next.sequence, next.finalState, next.isPlayer1View);
-                }
+                this._completeMoveAnimation(finalState, false);
             },
         });
         this.activeTimeline = tl;
@@ -660,6 +656,10 @@ export default class GameScene {
         sequence.forEach((step, index) => {
             const label = `step_${index}`;
             tl.addLabel(label);
+            tl.call(() => {
+                activeStepNumber = index + 1;
+                activeAction = step.action;
+            }, null, label);
 
             switch (step.action) {
                 case 'plant': {
@@ -794,13 +794,45 @@ export default class GameScene {
         });
     }
 
-    /**
-     * Accelerates an in-progress marathon sowing animation when the player taps the canvas.
-     */
-    fastForwardAnimation() {
-        if (this.isAnimating && this.activeTimeline && this.activeTimeline.timeScale() < 2.2) {
-            this.activeTimeline.timeScale(2.4);
+    _completeMoveAnimation(finalState, wasSkipped = false) {
+        if (!this.isAnimating) return;
+        if (this.activeTimeline) {
+            this.activeTimeline.kill();
+            this.activeTimeline = null;
         }
+        this._activeFinalState = null;
+        this.liveBoardCounts = null;
+        if (wasSkipped) {
+            // Rebuild resting seed meshes cleanly so zero mid-air seeds remain from killed tweens
+            this._rebuildSeeds(finalState.board);
+            this.currentGameState = finalState;
+        } else {
+            this._syncBoardWithState(finalState);
+        }
+        this.isAnimating = false;
+        this.onAnimationProgress?.(null);
+
+        if (finalState.gameOver) {
+            audio.playVictory();
+            hapticSuccess();
+        } else {
+            audio.playTurnChime();
+        }
+        this.onAnimationComplete?.(finalState);
+
+        if (this.pendingState) {
+            const next = this.pendingState;
+            this.pendingState = null;
+            this.playMoveAnimation(next.sequence, next.finalState, next.isPlayer1View);
+        }
+    }
+
+    /**
+     * Immediately jumps an in-progress move animation to its final settled board state.
+     */
+    skipAnimation() {
+        if (!this.isAnimating || !this._activeFinalState) return;
+        this._completeMoveAnimation(this._activeFinalState, true);
     }
 
     _syncBoardWithState(finalState) {
@@ -880,11 +912,8 @@ export default class GameScene {
         const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
         if (moved > DRAG_THRESHOLD_PX) return;
 
-        // Tapping while animating smoothly fast-forwards long relay chains!
-        if (this.isAnimating) {
-            this.fastForwardAnimation();
-            return;
-        }
+        // Keep board taps non-destructive during animation (players use the Skip button to jump to end state)
+        if (this.isAnimating) return;
 
         const pitIndex = this._pickClosestPit(event.clientX, event.clientY);
         if (pitIndex !== null && this.onPitClickCallback) {

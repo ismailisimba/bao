@@ -268,7 +268,7 @@
             <div class="seo-overview-intro">
                 <h2 id="about-bao-heading">About Bao — East Africa's Iconic Strategy Board Game</h2>
                 <p><strong>Bao</strong> (from the Swahili word for <em>board</em>) is a deep four-row mancala game played for centuries across Zanzibar, Tanzania, Kenya, and the Swahili Coast. Played on a 4×8 carved wooden board with 64 seeds (<em lang="sw">kete</em>), Bao rewards long-range calculation, multi-lap relay sowing, and sharp capture timing.</p>
-                <p>Choose between authentic <a href="/bao-la-kiswahili" id="kiswahili-guide-link">Bao la Kiswahili</a> (complete with <em lang="sw">Namua</em>, <em lang="sw">Mtaji</em>, <em lang="sw">Nyumba</em>, <em lang="sw">Kichwa</em>, and <em lang="sw">Kimbi</em> rules) or quick-start <strong>Bao Classic</strong>. Customize 5 handcrafted 3D boards and 5 seed styles, switch anytime to the battery-saving 2D board, practice offline with Coach Hints, or challenge players worldwide in ranked PvP.</p>
+                <p>Choose between authentic <a href="/bao-la-kiswahili" id="kiswahili-guide-link">Bao la Kiswahili</a> (complete with <em lang="sw">Namua</em>, <em lang="sw">Mtaji</em>, <em lang="sw">Nyumba</em>, <em lang="sw">Kichwa</em>, and <em lang="sw">Kimbi</em> rules) or quick-start <strong>Bao Classic</strong>. Customize 8 handcrafted 3D boards and 8 seed styles, switch anytime to the battery-saving 2D board, practice offline with Coach Hints, or climb the global leaderboard across both Computer and PvP matches.</p>
                 <nav class="seo-link-row" aria-label="Bao guides and pages">
                     <a class="btn btn-ghost btn-sm" href="/how-to-play" id="how-to-play-link">How to Play &amp; Rules Guide</a>
                     <a class="btn btn-ghost btn-sm" href="/bao-la-kiswahili">Bao la Kiswahili Guide</a>
@@ -315,7 +315,7 @@
             <span aria-hidden="true">·</span>
             <a href="/account-deletion" id="deletion-link">Account deletion</a>
             <span aria-hidden="true">·</span>
-            <span id="app-version-label">v2.1</span>
+            <span id="app-version-label">v2.2</span>
         </footer>
     </div>
 </main>
@@ -514,6 +514,16 @@
             <button type="button" class="btn btn-ghost btn-sm" id="direction-cancel-btn">Cancel</button>
         </div>
 
+        <!-- Live Move Animation Progress Bar & Skip Control -->
+        <div id="turn-progress-bar" class="turn-progress-bar" hidden>
+            <div class="turn-progress-info">
+                <span id="turn-progress-label" class="turn-progress-label">Sowing</span>
+                <span id="turn-progress-count" class="turn-progress-count">0 / 0</span>
+            </div>
+            <progress id="turn-progress" class="turn-progress" value="0" max="1" aria-label="Move animation progress"></progress>
+            <button type="button" class="btn btn-secondary btn-sm turn-skip-btn" id="skip-animation-btn">Skip ⏭</button>
+        </div>
+
         <!-- Live Turn Status Bar -->
         <div class="status-strip">
             <p id="ui-message" aria-live="polite">Ready to play</p>
@@ -650,6 +660,9 @@
                 <option value="ebony">Mpingo Ebony &amp; Gold</option>
                 <option value="teak">Lamu Teak &amp; Ivory</option>
                 <option value="kilwa_stone">Kilwa Coral Stone</option>
+                <option value="zanzibar_door">Zanzibar Brass-Studded Door</option>
+                <option value="rift_obsidian">Kilimanjaro Obsidian &amp; Silver</option>
+                <option value="malachite_copper">Congo Malachite &amp; Rose Copper</option>
             </select>
         </label>
         <label class="setting-row">
@@ -660,6 +673,9 @@
                 <option value="komwe">Authentic Komwe Seeds</option>
                 <option value="gemstones">Tanzanite &amp; Amber Gems</option>
                 <option value="brass">Ebony &amp; Brass Beads</option>
+                <option value="kilwa_coins">Kilwa Sultanate Coins</option>
+                <option value="maasai_beads">Maasai Shanga Glass Beads</option>
+                <option value="kisii_soapstone">Kisii Carved Soapstone</option>
             </select>
         </label>
         <label class="setting-row">
@@ -743,7 +759,7 @@
             <ul>
                 <li><strong>Play a pit:</strong> Tap any pit on your side with 2+ seeds (inner-row pits with 10+ seeds are locked banks).</li>
                 <li><strong>Relay sowing:</strong> If your last seed lands in an occupied pit (2–9 seeds), pick up all seeds there and keep sowing!</li>
-                <li><strong>Double-row capture:</strong> If your last seed drops into an empty inner-row pit opposite an opponent's inner pit (1–9 seeds), you capture both their inner pit and any unlocked outer pit (1–9 seeds) directly behind it and continue sowing!</li>
+                <li><strong>Double-row capture:</strong> If your last seed drops into an empty inner-row pit opposite an opponent's inner pit (1–9 seeds), you capture both their inner pit and all seeds in the outer pit directly behind it (no matter how many seeds it holds) and continue sowing!</li>
                 <li><strong>How to win:</strong> Leave your opponent with no playable pit of 2+ seeds.</li>
             </ul>
         </div>
@@ -758,6 +774,10 @@
     </div>
     <div class="dialog-body gameover-body">
         <p class="gameover-subtitle" id="gameover-subtitle"></p>
+        <figure class="history-quote-card" id="gameover-quote-card" hidden>
+            <blockquote id="gameover-quote-text"></blockquote>
+            <figcaption id="gameover-quote-meta"></figcaption>
+        </figure>
         <div class="gameover-stats" id="gameover-stats"></div>
         <div class="elo-delta-banner" id="gameover-elo-banner" hidden></div>
         <div class="gameover-actions">
@@ -774,6 +794,11 @@
         <button type="button" class="icon-btn" data-close-dialog="leaderboard-dialog" aria-label="Close">×</button>
     </div>
     <div class="dialog-body">
+        <div class="lb-mode-tabs" role="tablist" aria-label="Leaderboard filter">
+            <button type="button" class="lb-mode-tab active" data-lb-mode="all" role="tab" aria-selected="true">Overall (PvP + AI)</button>
+            <button type="button" class="lb-mode-tab" data-lb-mode="pvp" role="tab" aria-selected="false">Online PvP</button>
+            <button type="button" class="lb-mode-tab" data-lb-mode="ai" role="tab" aria-selected="false">vs Computer</button>
+        </div>
         <div id="lb-my-rank" class="my-rank-banner" hidden></div>
         <div class="lb-table-wrap" role="region" aria-label="Leaderboard rankings" tabindex="0">
             <table class="lb-table">

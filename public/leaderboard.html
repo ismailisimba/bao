@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#0d0805">
-    <title>Bao Global Leaderboard – Online Ranked PvP ELO Standings</title>
-    <meta name="description" content="Live global ELO leaderboard for online Bao la Kiswahili and Bao Classic players. See top-ranked players, win rates, and join ranked PvP matches free.">
+    <title>Bao Global Leaderboard – Online PvP &amp; AI ELO Standings</title>
+    <meta name="description" content="Live global ELO leaderboard for Bao la Kiswahili and Bao Classic players across online PvP and Computer matches. See top-ranked players, win rates, and join free.">
     <meta name="robots" content="index, follow, max-image-preview:large">
     <link rel="canonical" href="https://bao.mnembo.com/leaderboard">
 
@@ -78,7 +78,13 @@
         </nav>
 
         <h1>Global Bao ELO Leaderboard</h1>
-        <p class="doc-meta">Top online Bao la Kiswahili and Bao Classic players ranked by live PvP ELO rating. Every player starts at 1200 ELO and earns rating points through Quick Match and public or private online games.</p>
+        <p class="doc-meta">Top Bao la Kiswahili and Bao Classic players ranked by live ELO across both online PvP and clean vs-Computer matches. Every player starts at 1200 ELO and climbs by beating human rivals or higher-tier AI.</p>
+
+        <div class="lb-mode-tabs" role="tablist" aria-label="Leaderboard filter">
+            <button type="button" class="lb-mode-tab active" data-lb-mode="all" role="tab" aria-selected="true">Overall (PvP + AI)</button>
+            <button type="button" class="lb-mode-tab" data-lb-mode="pvp" role="tab" aria-selected="false">Online PvP</button>
+            <button type="button" class="lb-mode-tab" data-lb-mode="ai" role="tab" aria-selected="false">vs Computer</button>
+        </div>
 
         <div class="lb-table-wrap" role="region" aria-label="Global player rankings" tabindex="0">
             <table class="lb-table">

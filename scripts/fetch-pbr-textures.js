@@ -14,7 +14,12 @@ const PACKS = [
     { out: 'ebony', polyHavenId: 'flamed_black_veneer' },
     { out: 'teak', polyHavenId: 'cherry_veneer' },
     { out: 'coral', polyHavenId: 'coral_fort_wall_01' },
+    { out: 'walnut', polyHavenId: 'black_walnut_veneer_01' },
+    { out: 'obsidian', polyHavenId: 'dark_rock' },
+    { out: 'marble', polyHavenId: 'marble_01' },
 ];
+
+const FORCE_REFETCH = process.argv.includes('--force');
 
 async function downloadFile(url, dest) {
     const res = await fetch(url);
@@ -58,9 +63,15 @@ async function main() {
                 console.warn(`Missing ${m.key} map for ${pack.polyHavenId}`);
                 continue;
             }
+            const outPath = path.join(destDir, `${m.key}.webp`);
+            if (!FORCE_REFETCH && fs.existsSync(outPath)) {
+                const bytes = fs.statSync(outPath).size;
+                totalBytes += bytes;
+                console.log(`  [${pack.out}] ${m.key}.webp -> ${(bytes / 1024).toFixed(1)} KB (cached)`);
+                continue;
+            }
             const ext = path.extname(new URL(m.url).pathname) || '.jpg';
             const tmpPath = path.join(TMP_DIR, `${pack.out}_${m.key}${ext}`);
-            const outPath = path.join(destDir, `${m.key}.webp`);
             await downloadFile(m.url, tmpPath);
             compressToWebp(tmpPath, outPath, m.size, m.q);
             const bytes = fs.statSync(outPath).size;

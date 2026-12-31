@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { GLTFLoader } from '../vendor/three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from '../vendor/three/addons/loaders/DRACOLoader.js';
-import { getBoardPbrMaterial } from './boardThemes.js';
+import { getBoardPbrMaterial, isSculptedTheme } from './boardThemes.js';
 
 export const interactivePits = [];
 export let interactiveBoardMesh = null;
@@ -20,7 +20,7 @@ export async function loadGameAssets(initialBoardTheme = 'mahogany') {
     loader.setDRACOLoader(dracoLoader);
 
     const mainBoardMaterial = await getBoardPbrMaterial(
-        initialBoardTheme === 'canoe' ? 'mahogany' : initialBoardTheme
+        isSculptedTheme(initialBoardTheme) ? 'mahogany' : initialBoardTheme
     );
 
     try {

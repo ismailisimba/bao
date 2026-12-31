@@ -1,6 +1,6 @@
 // Lightweight, battery-friendly 2D carved-wood Bao Board Renderer.
 // Implements the exact same interface as GameScene.js, synced with Board Theme & Seed Style palettes,
-// and matching the slower, more readable animation cadence + tap-to-fast-forward.
+// constant per-move animation cadence, live progress reporting, and immediate Skip support.
 
 import { NYUMBA_PIT, LEFT_KICHWA, RIGHT_KICHWA } from '/shared/bao-engine.js';
 import { audio } from './audio.js';
@@ -20,7 +20,8 @@ export default class Board2D {
         this.currentGameState = null;
         this.isPlayer1View = true;
         this.isAnimating = false;
-        this._fastForward = false;
+        this._skipRequested = false;
+        this._cancelWait = null;
         this.legalPitMap = new Map();
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
@@ -30,6 +31,7 @@ export default class Board2D {
         this.pitButtons = new Map();
         this.boardFrame = null;
         this.onAnimationComplete = null;
+        this.onAnimationProgress = null;
         this.pendingState = null;
     }
 
@@ -66,9 +68,6 @@ export default class Board2D {
                 boardTheme: this.options.boardTheme || 'mahogany',
                 seedStyle: this.options.seedStyle || 'classic',
             },
-            onClick: () => {
-                if (this.isAnimating) this._fastForward = true;
-            },
         });
         this.boardFrame = boardEl;
 
@@ -92,12 +91,8 @@ export default class Board2D {
                     className: 'pit-2d',
                     dataset: { pit: pitIndex },
                     'aria-label': `Pit ${pitIndex}`,
-                    onClick: (e) => {
-                        if (this.isAnimating) {
-                            this._fastForward = true;
-                            e.stopPropagation();
-                            return;
-                        }
+                    onClick: () => {
+                        if (this.isAnimating) return;
                         audio.unlock();
                         this.onPitClickCallback?.(pitIndex);
                     },
@@ -197,7 +192,7 @@ export default class Board2D {
             if (refs.dotsWrap.childElementCount !== dotCount) {
                 refs.dotsWrap.replaceChildren();
                 for (let d = 0; d < dotCount; d++) {
-                    refs.dotsWrap.appendChild(el('span', { className: `seed-dot seed-v${d % 3}` }));
+                    refs.dotsWrap.appendChild(el('span', { className: `seed-dot seed-v${d % 4}` }));
                 }
             }
         }
@@ -218,13 +213,23 @@ export default class Board2D {
         }
     }
 
+    skipAnimation() {
+        if (!this.isAnimating) return;
+        this._skipRequested = true;
+        if (this._cancelWait) {
+            const fn = this._cancelWait;
+            this._cancelWait = null;
+            fn();
+        }
+    }
+
     async playMoveAnimation(sequence, finalState, isPlayer1View = true) {
         if (this.isAnimating) {
             this.pendingState = { sequence, finalState, isPlayer1View };
             return;
         }
         this.isAnimating = true;
-        this._fastForward = false;
+        this._skipRequested = false;
         this.telegraphPitIndex = null;
         this.selectedPitIndex = null;
         this.hintPitIndex = null;
@@ -236,25 +241,42 @@ export default class Board2D {
         this._paintHighlights();
 
         const simBoard = this.currentGameState?.board ? [...this.currentGameState.board] : [...finalState.board];
-        let rawMs = 0;
-        for (const s of sequence) {
-            if (s.action === 'plant' || s.action === 'lift' || s.action === 'relay') rawMs += 300;
-            else if (s.action === 'capture') rawMs += 480;
-            else if (s.action === 'sow') rawMs += 260;
-        }
-        const userSpeed = this.options.animSpeed || 1;
-        const maxTurnMs = 9500 / userSpeed;
-        const baseSpeed = (rawMs / userSpeed > maxTurnMs)
-            ? (rawMs / maxTurnMs)
-            : userSpeed;
+        // Constant per-move timing regardless of chain length (use Skip button to jump straight to final state)
+        const speed = this.options.animSpeed || 1;
+        const totalSteps = Math.max(1, sequence.length);
 
-        const wait = (ms) => {
-            const effSpeed = this._fastForward ? baseSpeed * 2.5 : baseSpeed;
-            return new Promise((r) => setTimeout(r, Math.max(28, Math.round(ms / effSpeed))));
-        };
+        const wait = (ms) => new Promise((resolve) => {
+            if (this._skipRequested) {
+                resolve();
+                return;
+            }
+            const timer = setTimeout(() => {
+                this._cancelWait = null;
+                resolve();
+            }, Math.max(28, Math.round(ms / speed)));
+            this._cancelWait = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+        });
+
+        this.onAnimationProgress?.({
+            progress: 0,
+            currentStep: 0,
+            totalSteps,
+            action: sequence[0]?.action || 'sow',
+        });
 
         let stepIdx = 0;
-        for (const step of sequence) {
+        for (let i = 0; i < sequence.length; i++) {
+            if (this._skipRequested) break;
+            const step = sequence[i];
+            this.onAnimationProgress?.({
+                progress: (i + 1) / totalSteps,
+                currentStep: i + 1,
+                totalSteps,
+                action: step.action,
+            });
             if (step.action === 'plant') {
                 simBoard[step.toPit] = (simBoard[step.toPit] || 0) + 1;
                 this._pulsePit(step.toPit, 'pulse-sow');
@@ -287,8 +309,10 @@ export default class Board2D {
 
         this.currentGameState = finalState;
         this.isAnimating = false;
-        this._fastForward = false;
+        this._skipRequested = false;
+        this._cancelWait = null;
         this._paintState();
+        this.onAnimationProgress?.(null);
         if (finalState.gameOver) {
             audio.playVictory();
             hapticSuccess();

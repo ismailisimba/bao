@@ -1,8 +1,20 @@
 import { el } from './ui-helpers.js';
 
 let currentPage = 1;
+let currentMode = 'all';
 
-async function loadPage(page) {
+function syncModeTabs() {
+    document.querySelectorAll('.lb-mode-tab[data-lb-mode]').forEach((btn) => {
+        const active = btn.dataset.lbMode === currentMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+}
+
+async function loadPage(page, mode = currentMode) {
+    currentMode = mode;
+    syncModeTabs();
+
     const body = document.getElementById('lb-body');
     const prevBtn = document.getElementById('prev-btn');
     const nextBtn = document.getElementById('next-btn');
@@ -13,7 +25,7 @@ async function loadPage(page) {
     );
 
     try {
-        const res = await fetch(`/api/games/leaderboard?mode=pvp&page=${page}`);
+        const res = await fetch(`/api/games/leaderboard?mode=${encodeURIComponent(currentMode)}&page=${page}`);
         if (!res.ok) throw new Error('Failed');
         const data = await res.json();
 
@@ -50,6 +62,9 @@ async function loadPage(page) {
     }
 }
 
+document.querySelectorAll('.lb-mode-tab[data-lb-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => loadPage(1, btn.dataset.lbMode));
+});
 document.getElementById('prev-btn')?.addEventListener('click', () => loadPage(currentPage - 1));
 document.getElementById('next-btn')?.addEventListener('click', () => loadPage(currentPage + 1));
-loadPage(1);
+loadPage(1, 'all');

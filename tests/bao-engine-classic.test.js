@@ -30,27 +30,49 @@ test('Classic: legacy kujifunza alias maps to classic variant', () => {
     assert.equal(totalSeeds(state), 64);
 });
 
-test('Classic: regression fix — locked >=10 back opponent pit is preserved, never wiped to 0', () => {
+test('Classic: captures outer-row pit with >=10 seeds when opposing inner pit has <10 seeds', () => {
     const state = createGame('classic');
     state.board.fill(0);
     // P1 pit 6 has 2 seeds -> sows into 7 (1) and 8 (1, empty inner pit!)
     // Opposite of P1 inner pit 8 is P2 inner pit 23; behind pit 23 is P2 outer pit 24.
     state.board[6] = 2;
     state.board[23] = 3;  // capturable (<10)
-    state.board[24] = 12; // LOCKED (>=10) — old engine wiped this to 0 and destroyed 12 seeds!
-    state.board[29] = 4;  // keep P2 alive on outer row (not opposite landing pit 11)
+    state.board[24] = 12; // outer-row pit (>=10) MUST be captured along with inner pit!
+    state.board[29] = 4;  // keep P2 alive on outer row
 
     const before = totalSeeds(state);
     const { ok, finalState, moveSequence, summary } = makeMove(state, { pitIndex: 6 });
 
     assert.equal(ok, true);
-    assert.equal(finalState.board[24], 12, 'Locked >=10 back pit must remain untouched');
+    assert.equal(finalState.board[23], 0, 'Opposing inner pit (<10) must be captured');
+    assert.equal(finalState.board[24], 0, 'Outer-row pit (>=10) behind captured inner pit must also be captured');
     assert.equal(totalSeeds(finalState), before, 'Total seeds must be conserved');
-    assert.equal(summary.captured, 3, 'Only unlocked front pit seeds should be captured');
+    assert.equal(summary.captured, 15, 'Both front (3) and >=10 back (12) seeds must be captured');
     const captureSteps = moveSequence.filter(s => s.action === 'capture');
-    assert.equal(captureSteps.length, 1);
-    assert.equal(captureSteps[0].fromPit, 23);
-    assert.equal(captureSteps[0].count, 3);
+    assert.equal(captureSteps.length, 2);
+    assert.deepEqual(captureSteps.map(c => ({ from: c.fromPit, count: c.count })), [
+        { from: 23, count: 3 },
+        { from: 24, count: 12 },
+    ]);
+});
+
+test('Classic: locked >=10 inner-row pit cannot be captured and protects the outer-row pit behind it', () => {
+    const state = createGame('classic');
+    state.board.fill(0);
+    state.board[6] = 2;   // sows into 7 (1) and 8 (1, empty inner pit)
+    state.board[23] = 10; // LOCKED inner pit (>=10) -> no capture allowed!
+    state.board[24] = 12; // outer pit behind locked inner pit stays untouched too
+    state.board[29] = 4;
+
+    const before = totalSeeds(state);
+    const { ok, finalState, moveSequence, summary } = makeMove(state, { pitIndex: 6 });
+
+    assert.equal(ok, true);
+    assert.equal(finalState.board[23], 10, 'Locked >=10 inner pit must remain untouched');
+    assert.equal(finalState.board[24], 12, 'Outer pit behind locked inner pit must remain untouched');
+    assert.equal(summary.captured, 0);
+    assert.equal(moveSequence.filter(s => s.action === 'capture').length, 0);
+    assert.equal(totalSeeds(finalState), before);
 });
 
 test('Classic: double-row capture emits exact per-pit counts for animation accuracy', () => {

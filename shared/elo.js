@@ -1,14 +1,23 @@
-// Standard ELO rating calculator for Ranked PvP Bao matches.
+// Standard ELO rating calculator for Ranked PvP and vs-AI Bao matches.
 
 export const DEFAULT_ELO = 1200;
 export const MIN_ELO = 800;
+
+// Virtual ELO ratings per AI difficulty so beating tougher tiers rewards more points
+// while farming Beginner naturally caps out once a player's rating rises well above 900.
+export const AI_DIFFICULTY_ELO = Object.freeze({
+    easy: 900,
+    medium: 1150,
+    hard: 1350,
+    master: 1550,
+});
 
 export function kFactor(gamesPlayed = 0) {
     return gamesPlayed < 30 ? 32 : 20;
 }
 
 /**
- * Calculates updated ELO ratings after a decisive match.
+ * Calculates updated ELO ratings after a decisive PvP match.
  * @param {number} winnerElo
  * @param {number} loserElo
  * @param {number} [winnerGames=0]
@@ -38,6 +47,39 @@ export function calculateElo(
         loserDelta: newLoserElo - lElo,
         newWinnerElo,
         newLoserElo,
+    };
+}
+
+/**
+ * Calculates updated ELO rating for a human player finishing a clean vs-AI match.
+ * Uses the AI tier's virtual ELO without forcing +1 when farming much weaker AI.
+ * @param {number} playerElo
+ * @param {'easy'|'medium'|'hard'|'master'} difficulty
+ * @param {boolean} playerWon
+ * @param {number} [playerGames=0]
+ * @returns {{ before: number, after: number, delta: number, aiElo: number }}
+ */
+export function calculateAiElo(
+    playerElo = DEFAULT_ELO,
+    difficulty = 'medium',
+    playerWon = true,
+    playerGames = 0
+) {
+    const before = Number.isFinite(playerElo) ? playerElo : DEFAULT_ELO;
+    const aiElo = AI_DIFFICULTY_ELO[difficulty] ?? AI_DIFFICULTY_ELO.medium;
+    const expected = 1 / (1 + Math.pow(10, (aiElo - before) / 400));
+    const k = kFactor(playerGames);
+
+    const rawDelta = playerWon
+        ? Math.round(k * (1 - expected))
+        : -Math.max(1, Math.round(k * expected));
+
+    const after = Math.max(MIN_ELO, before + rawDelta);
+    return {
+        before,
+        after,
+        delta: after - before,
+        aiElo,
     };
 }
 

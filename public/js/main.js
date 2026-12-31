@@ -11,6 +11,7 @@ import { chooseBestMove, getHintMove } from '/shared/bao-ai.js';
 import GameScene from './GameScene.js';
 import Board2D from './Board2D.js';
 import { audio } from './audio.js';
+import { pickHistoryQuote } from './historyQuotes.js';
 import {
     isNativeApp,
     getPlatformName,
@@ -31,6 +32,9 @@ import {
     clearOfflineSave,
     loadOfflineStats,
     recordOfflineOutcome,
+    loadPendingAiResults,
+    enqueuePendingAiResult,
+    removePendingAiResult,
     loadToken,
     saveToken,
 } from './offline-store.js';
@@ -81,6 +85,7 @@ let reconnectInterval = null;
 let reconnectGraceDeadline = null;
 let lastEloSummary = null;
 let leaderboardPage = 1;
+let leaderboardMode = 'all';
 
 // Board renderers (lazy-initialized)
 let scene3D = null;
@@ -158,6 +163,11 @@ async function apiFetch(path, options = {}) {
     return fetch(apiUrl(path), { ...options, headers });
 }
 
+function generateClientMatchId() {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    return `ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function showScreen(screenId) {
     activeScreen = screenId;
     for (const id of ['home-screen', 'lobby-screen', 'game-screen']) {
@@ -171,9 +181,45 @@ function showScreen(screenId) {
     }
     if (screenId !== 'game-screen') {
         scene3D?.setPaused(true);
+        hideTurnProgressBar();
         stopTimers();
     } else if (settings?.renderMode === '3d') {
         scene3D?.setPaused(false);
+    }
+}
+
+function hideTurnProgressBar() {
+    const wrap = document.getElementById('turn-progress-bar');
+    if (wrap) wrap.hidden = true;
+}
+
+function handleAnimationProgress(info) {
+    const wrap = document.getElementById('turn-progress-bar');
+    const prog = document.getElementById('turn-progress');
+    const labelEl = document.getElementById('turn-progress-label');
+    const countEl = document.getElementById('turn-progress-count');
+    if (!wrap || !prog) return;
+
+    if (!info) {
+        wrap.hidden = true;
+        prog.value = 0;
+        return;
+    }
+
+    const actionLabels = {
+        plant: 'Planting',
+        lift: 'Lifting',
+        relay: 'Relaying',
+        capture: 'Capturing',
+        sow: 'Sowing',
+    };
+    wrap.hidden = false;
+    prog.max = 1;
+    prog.value = Math.max(0, Math.min(1, Number(info.progress) || 0));
+    if (labelEl) labelEl.textContent = actionLabels[info.action] || 'Sowing';
+    if (countEl) {
+        const cur = Math.min(info.totalSteps || 1, Math.max(0, info.currentStep || 0));
+        countEl.textContent = `${cur} / ${info.totalSteps || 1}`;
     }
 }
 
@@ -221,6 +267,7 @@ async function ensureActiveBoard() {
             });
         }
         board2D.onAnimationComplete = handleAnimationComplete;
+        board2D.onAnimationProgress = handleAnimationProgress;
         activeBoard = board2D;
         if (toggleBtn) toggleBtn.textContent = '3D';
         document.getElementById('loading-overlay')?.classList.add('hidden');
@@ -245,6 +292,7 @@ async function ensureActiveBoard() {
                 graphicsQuality: settings.graphicsQuality,
             });
             scene3D.onAnimationComplete = handleAnimationComplete;
+            scene3D.onAnimationProgress = handleAnimationProgress;
             await scene3D.init();
         } catch (err) {
             console.warn('WebGL 3D unavailable, switching to 2D Tactile Board:', err);
@@ -262,6 +310,7 @@ async function ensureActiveBoard() {
             graphicsQuality: settings.graphicsQuality,
         });
         scene3D.onAnimationComplete = handleAnimationComplete;
+        scene3D.onAnimationProgress = handleAnimationProgress;
         scene3D.setPaused(false);
         document.getElementById('loading-overlay')?.classList.add('hidden');
     }
@@ -364,6 +413,10 @@ async function startOfflineMatch({ kind, resumeSave = null }) {
             myPlayerNum: 1,
             p1Name: resumeSave.p1Name || 'You',
             p2Name: resumeSave.p2Name || (kind === 'offline-ai' ? `Computer (${labelDifficulty(resumeSave.difficulty)})` : 'Player 2'),
+            clientMatchId: resumeSave.clientMatchId || generateClientMatchId(),
+            moveLog: Array.isArray(resumeSave.moveLog) ? resumeSave.moveLog : [],
+            usedUndo: Boolean(resumeSave.usedUndo),
+            startedAt: resumeSave.startedAt || Date.now(),
         };
     } else {
         const variant = settings.variant;
@@ -392,6 +445,10 @@ async function startOfflineMatch({ kind, resumeSave = null }) {
             myPlayerNum: 1,
             p1Name,
             p2Name,
+            clientMatchId: generateClientMatchId(),
+            moveLog: [],
+            usedUndo: false,
+            startedAt: Date.now(),
         };
         await saveOfflineMatch(kind === 'passplay' ? 'passplay' : 'ai', session);
     }
@@ -434,6 +491,13 @@ async function executeOfflineMove(move) {
         return;
     }
 
+    if (session.kind === 'offline-ai' && Array.isArray(session.moveLog)) {
+        const recorded = { pitIndex: move.pitIndex };
+        if (move.direction === 'cw' || move.direction === 'ccw') recorded.direction = move.direction;
+        if (move.kichwa === 'left' || move.kichwa === 'right') recorded.kichwa = move.kichwa;
+        session.moveLog.push(recorded);
+    }
+
     res.finalState.player1_name = session.p1Name;
     res.finalState.player2_name = session.p2Name;
     res.finalState.vsAi = session.kind === 'offline-ai';
@@ -447,13 +511,10 @@ async function executeOfflineMove(move) {
 
     const msgEl = document.getElementById('ui-message');
     if (msgEl) {
-        const isLongChain = res.moveSequence.length > 14;
         if (session.kind === 'offline-ai' && moverPlayer === 2) {
-            msgEl.textContent = isLongChain
-                ? `${moverName} is sowing… (tap board to speed up)`
-                : `${moverName} is playing…`;
-        } else if (isLongChain) {
-            msgEl.textContent = 'Sowing… (tap board to speed up)';
+            msgEl.textContent = `${moverName} is playing…`;
+        } else {
+            msgEl.textContent = 'Sowing…';
         }
     }
 
@@ -501,6 +562,9 @@ async function handleUndo() {
         return;
     }
     session.state = session.history.pop();
+    if (session.kind === 'offline-ai') {
+        session.usedUndo = true;
+    }
     selectedPitForChoice = null;
     hideDirectionPicker();
     const viewP1 = session.kind === 'passplay' && settings.autoFlipPassPlay
@@ -753,11 +817,57 @@ function stopTimers() {
     if (reconnectInterval) { clearInterval(reconnectInterval); reconnectInterval = null; }
 }
 
+async function submitAiResultToServer(payload) {
+    if (!token || !authUser) return { ok: false, offline: false };
+    try {
+        const res = await apiFetch('/api/games/ai-result', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            return { ok: false, status: res.status, message: err.message };
+        }
+        const data = await res.json();
+        if (data.profile?.elo != null && authUser) {
+            authUser.elo = data.profile.elo;
+            refreshAccountUI();
+            refreshHomeHub();
+        }
+        return { ok: true, data };
+    } catch {
+        return { ok: false, offline: true };
+    }
+}
+
+async function flushPendingAiResults() {
+    if (!token || !authUser || !isOnline) return;
+    const queue = await loadPendingAiResults();
+    if (!queue.length) return;
+    let syncedCount = 0;
+    for (const item of queue) {
+        const res = await submitAiResultToServer(item);
+        if (res.ok || (res.status >= 400 && res.status < 500)) {
+            await removePendingAiResult(item.clientMatchId);
+            if (res.ok && !res.data?.alreadyRecorded) syncedCount++;
+        } else if (res.offline) {
+            break;
+        }
+    }
+    if (syncedCount > 0) {
+        showToast(`Synced ${syncedCount} offline vs-Computer match${syncedCount === 1 ? '' : 'es'} to the leaderboard.`, 'success');
+    }
+}
+
 async function handleAnimationComplete(finalState) {
     if (!session) return;
+    hideTurnProgressBar();
     updateGameHud();
 
     if (finalState.gameOver) {
+        let aiEloSummary = lastEloSummary;
+        let rankingNote = null;
+
         if (session.kind !== 'online') {
             await clearOfflineSave(session.kind === 'passplay' ? 'passplay' : 'ai');
             await recordOfflineOutcome({
@@ -765,8 +875,40 @@ async function handleAnimationComplete(finalState) {
                 difficulty: session.difficulty,
                 playerWon: finalState.winner === 1,
             });
+
+            if (session.kind === 'offline-ai') {
+                if (session.usedUndo) {
+                    rankingNote = 'Not submitted to the leaderboard because Undo was used in this match.';
+                } else if (Array.isArray(session.moveLog) && session.moveLog.length > 0) {
+                    const payload = {
+                        clientMatchId: session.clientMatchId || generateClientMatchId(),
+                        variant: session.variant,
+                        difficulty: session.difficulty,
+                        moveLog: session.moveLog,
+                        usedUndo: false,
+                        durationSec: Math.max(0, Math.round((Date.now() - (session.startedAt || Date.now())) / 1000)),
+                        platform: getPlatformName(),
+                    };
+                    if (token && authUser) {
+                        if (isOnline) {
+                            const sub = await submitAiResultToServer(payload);
+                            if (sub.ok && sub.data?.eloSummary) {
+                                aiEloSummary = sub.data.eloSummary;
+                            } else if (sub.offline) {
+                                await enqueuePendingAiResult(payload);
+                                rankingNote = 'Saved offline — will sync to the global leaderboard once connected.';
+                            }
+                        } else {
+                            await enqueuePendingAiResult(payload);
+                            rankingNote = 'Saved offline — will sync to the global leaderboard once connected.';
+                        }
+                    } else {
+                        rankingNote = 'Sign in or tap Quick Guest in Online Lobby so vs-Computer games count on the leaderboard.';
+                    }
+                }
+            }
         }
-        showGameOverDialog(finalState, lastEloSummary);
+        showGameOverDialog(finalState, aiEloSummary, rankingNote);
         return;
     }
 
@@ -796,10 +938,13 @@ function showTurnBannerPill(finalState) {
     pill._hideTimer = setTimeout(() => { pill.hidden = true; }, 750);
 }
 
-function showGameOverDialog(finalState, eloSummary = null) {
+function showGameOverDialog(finalState, eloSummary = null, rankingNote = null) {
     const dialog = document.getElementById('gameover-dialog');
     const titleEl = document.getElementById('gameover-title');
     const subEl = document.getElementById('gameover-subtitle');
+    const quoteCard = document.getElementById('gameover-quote-card');
+    const quoteText = document.getElementById('gameover-quote-text');
+    const quoteMeta = document.getElementById('gameover-quote-meta');
     const statsEl = document.getElementById('gameover-stats');
     const eloBanner = document.getElementById('gameover-elo-banner');
     const rematchBtn = document.getElementById('gameover-rematch-btn');
@@ -809,20 +954,31 @@ function showGameOverDialog(finalState, eloSummary = null) {
     const p1Counts = countPlayerSeeds(finalState, 1);
     const p2Counts = countPlayerSeeds(finalState, 2);
 
+    let quoteOutcome = 'victory';
     if (finalState.finishReason === 'draw' || finalState.winner == null) {
+        quoteOutcome = 'draw';
         titleEl.textContent = 'Match drawn';
         subEl.textContent = 'Both players agreed to a draw.';
     } else if (session?.kind === 'passplay') {
+        quoteOutcome = 'victory';
         const winnerName = finalState.winner === 1 ? p1Name : p2Name;
         titleEl.textContent = `${winnerName} wins`;
         subEl.textContent = 'Great local match.';
     } else {
         const isMyWin = finalState.winner === session?.myPlayerNum;
+        quoteOutcome = isMyWin ? 'victory' : 'defeat';
         titleEl.textContent = isMyWin ? 'Victory' : 'Defeat';
         const winnerName = finalState.winner === 1 ? p1Name : p2Name;
         subEl.textContent = isMyWin
             ? `You won against ${finalState.winner === 1 ? p2Name : p1Name}.`
             : `${winnerName} won this match.`;
+    }
+
+    if (quoteCard && quoteText && quoteMeta) {
+        const q = pickHistoryQuote(quoteOutcome);
+        quoteText.textContent = q.text;
+        quoteMeta.textContent = `${q.region} · ${q.figure} (${q.era})`;
+        quoteCard.hidden = false;
     }
 
     statsEl.replaceChildren(
@@ -837,7 +993,8 @@ function showGameOverDialog(finalState, eloSummary = null) {
     );
 
     if (eloBanner) {
-        if (eloSummary && session?.kind === 'online' && authUser) {
+        eloBanner.classList.remove('is-muted');
+        if (eloSummary && authUser && (session?.kind === 'online' || session?.kind === 'offline-ai')) {
             let delta = null;
             let nextElo = null;
             if (eloSummary.isDraw) {
@@ -853,11 +1010,20 @@ function showGameOverDialog(finalState, eloSummary = null) {
             if (delta !== null && nextElo !== null) {
                 authUser.elo = nextElo;
                 const sign = delta >= 0 ? '+' : '';
-                eloBanner.textContent = `Ranked ELO: ${nextElo} (${sign}${delta})`;
+                const label = eloSummary.isVsAi ? 'Leaderboard ELO (vs AI)' : 'Ranked ELO';
+                eloBanner.textContent = `${label}: ${nextElo} (${sign}${delta})`;
+                eloBanner.hidden = false;
+            } else if (rankingNote) {
+                eloBanner.textContent = rankingNote;
+                eloBanner.classList.add('is-muted');
                 eloBanner.hidden = false;
             } else {
                 eloBanner.hidden = true;
             }
+        } else if (rankingNote) {
+            eloBanner.textContent = rankingNote;
+            eloBanner.classList.add('is-muted');
+            eloBanner.hidden = false;
         } else {
             eloBanner.hidden = true;
         }
@@ -948,6 +1114,7 @@ async function completeSignIn(newToken, profileObj = null) {
     closeModal(document.getElementById('auth-dialog'));
     refreshAccountUI();
     refreshHomeHub();
+    flushPendingAiResults();
 
     if (pendingPostAuthAction) {
         const fn = pendingPostAuthAction;
@@ -1390,13 +1557,26 @@ function hideWaitingRoom() {
 // =========================================================================
 // LEADERBOARD MODAL
 // =========================================================================
-async function openLeaderboardModal(page = 1) {
-    const dialog = document.getElementById('leaderboard-dialog');
-    openModal(dialog);
-    await loadLeaderboardPage(page);
+function syncLeaderboardModeTabs() {
+    document.querySelectorAll('#leaderboard-dialog .lb-mode-tab[data-lb-mode]').forEach((btn) => {
+        const active = btn.dataset.lbMode === leaderboardMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
 }
 
-async function loadLeaderboardPage(page) {
+async function openLeaderboardModal(page = 1, mode = leaderboardMode) {
+    leaderboardMode = mode;
+    syncLeaderboardModeTabs();
+    const dialog = document.getElementById('leaderboard-dialog');
+    openModal(dialog);
+    await loadLeaderboardPage(page, leaderboardMode);
+}
+
+async function loadLeaderboardPage(page, mode = leaderboardMode) {
+    leaderboardMode = mode;
+    syncLeaderboardModeTabs();
+
     const tbody = document.getElementById('lb-dialog-body');
     const myRankEl = document.getElementById('lb-my-rank');
     const prevBtn = document.getElementById('lb-prev-btn');
@@ -1408,20 +1588,20 @@ async function loadLeaderboardPage(page) {
     );
 
     try {
-        const res = await apiFetch(`/api/games/leaderboard?mode=pvp&page=${page}`);
+        const res = await apiFetch(`/api/games/leaderboard?mode=${encodeURIComponent(leaderboardMode)}&page=${page}`);
         if (!res.ok) throw new Error('Offline');
         const data = await res.json();
 
         if (data.myRank) {
             myRankEl.hidden = false;
-            myRankEl.textContent = `Your rank: #${data.myRank.rank} · ${data.myRank.elo} ELO (${data.myRank.pvpWins}W – ${data.myRank.pvpLosses}L)`;
+            myRankEl.textContent = `Your rank: #${data.myRank.rank} · ${data.myRank.elo} ELO (${data.myRank.wins ?? data.myRank.pvpWins}W – ${data.myRank.losses ?? data.myRank.pvpLosses}L)`;
         } else {
             myRankEl.hidden = true;
         }
 
         tbody.replaceChildren();
         if (!data.profiles?.length) {
-            tbody.appendChild(el('tr', {}, el('td', { colSpan: 5, className: 'empty-state', textContent: 'No ranked PvP matches yet.' })));
+            tbody.appendChild(el('tr', {}, el('td', { colSpan: 5, className: 'empty-state', textContent: 'No ranked matches yet.' })));
             return;
         }
         for (const p of data.profiles) {
@@ -1708,6 +1888,9 @@ function wireAllEvents() {
 
     // In-Game HUD & Dock buttons
     document.getElementById('back-to-lobby-btn')?.addEventListener('click', handleLeaveGameScreen);
+    document.getElementById('skip-animation-btn')?.addEventListener('click', () => {
+        activeBoard?.skipAnimation?.();
+    });
     document.getElementById('toggle-render-btn')?.addEventListener('click', () => {
         applySettingsChange({ renderMode: settings.renderMode === '3d' ? '2d' : '3d' });
     });
@@ -1834,7 +2017,10 @@ function wireAllEvents() {
         }
     });
 
-    // Leaderboard pagination
+    // Leaderboard pagination & mode filter tabs
+    document.querySelectorAll('#leaderboard-dialog .lb-mode-tab[data-lb-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => loadLeaderboardPage(1, btn.dataset.lbMode));
+    });
     document.getElementById('lb-prev-btn')?.addEventListener('click', () => loadLeaderboardPage(leaderboardPage - 1));
     document.getElementById('lb-next-btn')?.addEventListener('click', () => loadLeaderboardPage(leaderboardPage + 1));
 }
@@ -1939,6 +2125,7 @@ async function init() {
         updateNetworkUI(connected);
         if (connected && token && !session) {
             hydrateOnlineProfile();
+            flushPendingAiResults();
         }
     });
 
@@ -1993,6 +2180,7 @@ async function init() {
             if (isOnline) {
                 connectSocketWithHandlers();
                 hydrateOnlineProfile();
+                flushPendingAiResults();
             }
         } else {
             await saveToken(null);

@@ -5,6 +5,7 @@ const KEYS = {
     OFFLINE_AI_SAVE: 'bao_offline_ai_save_v2',
     OFFLINE_PVP_SAVE: 'bao_offline_pvp_save_v2',
     OFFLINE_STATS: 'bao_offline_stats_v2',
+    PENDING_AI_RESULTS: 'bao_pending_ai_results_v1',
     AUTH_TOKEN: 'bao_token',
 };
 
@@ -12,8 +13,8 @@ const DEFAULT_SETTINGS = {
     variant: 'classic',       // 'classic' | 'kiswahili'
     difficulty: 'medium',     // 'easy' | 'medium' | 'hard' | 'master'
     renderMode: '3d',         // '3d' | '2d'
-    boardTheme: 'mahogany',   // 'mahogany' | 'canoe' | 'ebony' | 'teak' | 'kilwa_stone'
-    seedStyle: 'classic',     // 'classic' | 'cowrie' | 'komwe' | 'gemstones' | 'brass'
+    boardTheme: 'mahogany',   // 'mahogany' | 'canoe' | 'ebony' | 'teak' | 'kilwa_stone' | 'zanzibar_door' | 'rift_obsidian' | 'malachite_copper'
+    seedStyle: 'classic',     // 'classic' | 'cowrie' | 'komwe' | 'gemstones' | 'brass' | 'kilwa_coins' | 'maasai_beads' | 'kisii_soapstone'
     graphicsQuality: 'auto',  // 'auto' | 'high' | 'low'
     environment: 'zanzibar',  // 'zanzibar' | 'serengeti' | 'kilwa'
     soundEnabled: true,
@@ -165,6 +166,37 @@ export async function recordOfflineOutcome({ mode, difficulty = 'medium', player
     }
     await rawSet(KEYS.OFFLINE_STATS, JSON.stringify(stats));
     return stats;
+}
+
+export async function loadPendingAiResults() {
+    const raw = await rawGet(KEYS.PENDING_AI_RESULTS);
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+export async function enqueuePendingAiResult(item) {
+    if (!item?.clientMatchId) return;
+    const list = await loadPendingAiResults();
+    if (list.some((x) => x.clientMatchId === item.clientMatchId)) return;
+    list.push(item);
+    // Keep queue bounded so local storage stays tiny
+    const trimmed = list.slice(-25);
+    await rawSet(KEYS.PENDING_AI_RESULTS, JSON.stringify(trimmed));
+}
+
+export async function removePendingAiResult(clientMatchId) {
+    const list = await loadPendingAiResults();
+    const next = list.filter((x) => x.clientMatchId !== clientMatchId);
+    if (next.length === 0) {
+        await rawRemove(KEYS.PENDING_AI_RESULTS);
+    } else {
+        await rawSet(KEYS.PENDING_AI_RESULTS, JSON.stringify(next));
+    }
 }
 
 export async function loadToken() {
