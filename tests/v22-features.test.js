@@ -294,9 +294,10 @@ test('Server API: POST /api/games/ai-result verifies move log, rejects Undo/tamp
         assert.equal(humanProfile.gamesPlayed, 1, 'Duplicate submission must not double-count');
         assert.equal(humanProfile.elo, eloAfterFirst);
 
-        // 5. Leaderboard defaults to mode='all' (including AI matches!)
+        // 5. Leaderboard defaults to mode='all' (including AI matches!) and disables stale caching
         const lbRes = await fetch(`${baseUrl}/api/games/leaderboard`);
         assert.equal(lbRes.status, 200);
+        assert.equal(lbRes.headers.get('cache-control'), 'no-store');
         const lbData = await lbRes.json();
         assert.equal(lbData.mode, 'all');
         assert.equal(lbData.profiles.length, 1);

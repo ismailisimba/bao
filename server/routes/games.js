@@ -52,6 +52,7 @@ function tryReadOptionalUser(req) {
 
 // GET /api/games/leaderboard — global rankings (Overall PvP + AI default; supports mode=all|pvp|ai)
 router.get('/leaderboard', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     try {
         const page = Math.max(1, parseInt(req.query.page, 10) || 1);
         const rawMode = String(req.query.mode || 'all').toLowerCase();
@@ -374,6 +375,15 @@ router.post('/ai-result', aiResultLimiter, async (req, res) => {
         });
 
         if (!result.ok) {
+            console.warn('[ai-result rejected]', {
+                profileId: baoProfileId,
+                status: result.status || 400,
+                message: result.message,
+                variant: req.body?.variant,
+                difficulty: req.body?.difficulty,
+                moveCount: Array.isArray(req.body?.moveLog) ? req.body.moveLog.length : null,
+                usedUndo: Boolean(req.body?.usedUndo),
+            });
             return res.status(result.status || 400).json({ message: result.message || 'Could not verify AI match.' });
         }
 

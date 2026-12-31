@@ -356,7 +356,7 @@ async function recordVerifiedAiMatch({
     const normVariant = normalizeVariant(variant);
     const cleanPlatform = ['web', 'android', 'pwa'].includes(platform) ? platform : 'web';
 
-    if (!Array.isArray(moveLog) || moveLog.length < 1 || moveLog.length > 600) {
+    if (!Array.isArray(moveLog) || moveLog.length < 1 || moveLog.length > 2000) {
         return { ok: false, status: 400, message: 'Invalid move log length.' };
     }
 

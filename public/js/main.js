@@ -404,9 +404,12 @@ async function startOfflineMatch({ kind, resumeSave = null }) {
     hideWaitingRoom();
 
     if (resumeSave) {
+        const savedMoveNum = resumeSave.state?.moveNumber || 0;
+        const savedLog = Array.isArray(resumeSave.moveLog) ? resumeSave.moveLog : [];
+        const incompleteMoveLog = Boolean(resumeSave.incompleteMoveLog) || (savedMoveNum > 0 && savedLog.length < savedMoveNum);
         session = {
             kind,
-            variant: resumeSave.variant || 'classic',
+            variant: resumeSave.state?.variant || resumeSave.variant || 'classic',
             difficulty: resumeSave.difficulty || settings.difficulty,
             state: resumeSave.state,
             history: resumeSave.history || [],
@@ -414,7 +417,8 @@ async function startOfflineMatch({ kind, resumeSave = null }) {
             p1Name: resumeSave.p1Name || 'You',
             p2Name: resumeSave.p2Name || (kind === 'offline-ai' ? `Computer (${labelDifficulty(resumeSave.difficulty)})` : 'Player 2'),
             clientMatchId: resumeSave.clientMatchId || generateClientMatchId(),
-            moveLog: Array.isArray(resumeSave.moveLog) ? resumeSave.moveLog : [],
+            moveLog: savedLog,
+            incompleteMoveLog,
             usedUndo: Boolean(resumeSave.usedUndo),
             startedAt: resumeSave.startedAt || Date.now(),
         };
@@ -447,6 +451,7 @@ async function startOfflineMatch({ kind, resumeSave = null }) {
             p2Name,
             clientMatchId: generateClientMatchId(),
             moveLog: [],
+            incompleteMoveLog: false,
             usedUndo: false,
             startedAt: Date.now(),
         };
@@ -492,9 +497,12 @@ async function executeOfflineMove(move) {
     }
 
     if (session.kind === 'offline-ai' && Array.isArray(session.moveLog)) {
-        const recorded = { pitIndex: move.pitIndex };
-        if (move.direction === 'cw' || move.direction === 'ccw') recorded.direction = move.direction;
-        if (move.kichwa === 'left' || move.kichwa === 'right') recorded.kichwa = move.kichwa;
+        const resolved = res.finalState?.lastMove || move;
+        const recorded = { pitIndex: resolved.pitIndex ?? move.pitIndex };
+        const dir = resolved.direction || move.direction;
+        const kichwa = resolved.kichwa || move.kichwa;
+        if (dir === 'cw' || dir === 'ccw') recorded.direction = dir;
+        if (kichwa === 'left' || kichwa === 'right') recorded.kichwa = kichwa;
         session.moveLog.push(recorded);
     }
 
@@ -879,10 +887,12 @@ async function handleAnimationComplete(finalState) {
             if (session.kind === 'offline-ai') {
                 if (session.usedUndo) {
                     rankingNote = 'Not submitted to the leaderboard because Undo was used in this match.';
+                } else if (session.incompleteMoveLog) {
+                    rankingNote = 'Resumed matches started before the leaderboard update cannot be verified — start a new vs-Computer game to rank!';
                 } else if (Array.isArray(session.moveLog) && session.moveLog.length > 0) {
                     const payload = {
                         clientMatchId: session.clientMatchId || generateClientMatchId(),
-                        variant: session.variant,
+                        variant: session.state?.variant || session.variant,
                         difficulty: session.difficulty,
                         moveLog: session.moveLog,
                         usedUndo: false,
@@ -897,6 +907,12 @@ async function handleAnimationComplete(finalState) {
                             } else if (sub.offline) {
                                 await enqueuePendingAiResult(payload);
                                 rankingNote = 'Saved offline — will sync to the global leaderboard once connected.';
+                            } else if (sub.status === 401 || sub.status === 403) {
+                                rankingNote = 'Your online session expired — sign in again in Online Lobby to rank vs-Computer games.';
+                            } else {
+                                rankingNote = sub.message
+                                    ? `Match could not be ranked: ${sub.message}`
+                                    : 'Could not submit this match to the leaderboard right now.';
                             }
                         } else {
                             await enqueuePendingAiResult(payload);
